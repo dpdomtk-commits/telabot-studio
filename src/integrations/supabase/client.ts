@@ -30,14 +30,21 @@ function createSupabaseClient() {
   // Use import.meta.env with static dot notation for Vite build-time replacement
   // Fall back to process.env safely without throwing ReferenceError in the browser
   // Fall back to production defaults so client never crashes
+  const DEFAULT_SUPABASE_URL = 'https://gqlzjoyjwqglzashfwps.supabase.co';
+  const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_OqtbTeCAtGHsHlfLqSqt0g_CaA5CcSY';
+
   const viteUrl = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.VITE_SUPABASE_URL : undefined;
   const viteKey = typeof import.meta !== 'undefined' && import.meta.env ? import.meta.env.VITE_SUPABASE_PUBLISHABLE_KEY : undefined;
 
   const nodeUrl = typeof process !== 'undefined' && process.env ? (process.env.VITE_SUPABASE_URL || process.env.SUPABASE_URL) : undefined;
   const nodeKey = typeof process !== 'undefined' && process.env ? (process.env.VITE_SUPABASE_PUBLISHABLE_KEY || process.env.SUPABASE_PUBLISHABLE_KEY) : undefined;
 
-  const SUPABASE_URL = viteUrl || nodeUrl || 'https://ebqpealelsdxzvsxbeej.supabase.co';
-  const SUPABASE_PUBLISHABLE_KEY = viteKey || nodeKey || 'sb_publishable_0d63AHgd5QehSBePWhbZBg_Yjo0ZWHH';
+  const rawUrl = viteUrl || nodeUrl;
+  const rawKey = viteKey || nodeKey;
+  const isLegacyDeadProject = Boolean(rawUrl?.includes('ebqpealelsdxzvsxbeej')) || Boolean(rawKey?.includes('0d63AHgd5QehSBePWhbZBg'));
+
+  const SUPABASE_URL = !isLegacyDeadProject && rawUrl ? rawUrl : DEFAULT_SUPABASE_URL;
+  const SUPABASE_PUBLISHABLE_KEY = !isLegacyDeadProject && rawKey ? rawKey : DEFAULT_SUPABASE_PUBLISHABLE_KEY;
 
   return createClient<Database>(SUPABASE_URL, SUPABASE_PUBLISHABLE_KEY, {
     global: {

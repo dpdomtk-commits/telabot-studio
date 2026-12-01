@@ -40,12 +40,18 @@ export const Route = createFileRoute("/api/public/media/upload")({
         const token = auth.toLowerCase().startsWith("bearer ") ? auth.slice(7) : "";
         if (!token) return Response.json({ error: "Não autenticado" }, { status: 401 });
 
-        const url = process.env["SUPABASE_URL"] || "https://ebqpealelsdxzvsxbeej.supabase.co";
-        const serviceRoleKey = process.env["SUPABASE_SERVICE_ROLE_KEY"];
+        const rawUrl = process.env["SUPABASE_URL"] || process.env["VITE_SUPABASE_URL"];
+        const rawPubKey = process.env["SUPABASE_PUBLISHABLE_KEY"] || process.env["VITE_SUPABASE_PUBLISHABLE_KEY"];
+        const isLegacyDeadProject =
+          Boolean(rawUrl?.includes("ebqpealelsdxzvsxbeej")) ||
+          Boolean(rawPubKey?.includes("0d63AHgd5QehSBePWhbZBg"));
+
+        const url = !isLegacyDeadProject && rawUrl ? rawUrl : "https://gqlzjoyjwqglzashfwps.supabase.co";
+        const serviceRoleKey = !isLegacyDeadProject ? process.env["SUPABASE_SERVICE_ROLE_KEY"] : undefined;
         const serviceKey =
           serviceRoleKey ||
-          process.env["SUPABASE_PUBLISHABLE_KEY"] ||
-          "sb_publishable_0d63AHgd5QehSBePWhbZBg_Yjo0ZWHH";
+          (!isLegacyDeadProject && rawPubKey) ||
+          "sb_publishable_OqtbTeCAtGHsHlfLqSqt0g_CaA5CcSY";
         const admin = createClient(url, serviceKey, {
           ...(serviceRoleKey
             ? {}

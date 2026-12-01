@@ -32,14 +32,17 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
 
 export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server(
   async ({ next }) => {
-    const SUPABASE_URL =
-      process.env['SUPABASE_URL'] ||
-      process.env['VITE_SUPABASE_URL'] ||
-      'https://ebqpealelsdxzvsxbeej.supabase.co';
-    const SUPABASE_PUBLISHABLE_KEY =
-      process.env['SUPABASE_PUBLISHABLE_KEY'] ||
-      process.env['VITE_SUPABASE_PUBLISHABLE_KEY'] ||
-      'sb_publishable_0d63AHgd5QehSBePWhbZBg_Yjo0ZWHH';
+    const DEFAULT_SUPABASE_URL = 'https://gqlzjoyjwqglzashfwps.supabase.co';
+    const DEFAULT_SUPABASE_PUBLISHABLE_KEY = 'sb_publishable_OqtbTeCAtGHsHlfLqSqt0g_CaA5CcSY';
+
+    const rawUrl = process.env['SUPABASE_URL'] || process.env['VITE_SUPABASE_URL'];
+    const rawKey = process.env['SUPABASE_PUBLISHABLE_KEY'] || process.env['VITE_SUPABASE_PUBLISHABLE_KEY'];
+    const isLegacyDeadProject =
+      Boolean(rawUrl?.includes('ebqpealelsdxzvsxbeej')) ||
+      Boolean(rawKey?.includes('0d63AHgd5QehSBePWhbZBg'));
+
+    const SUPABASE_URL = !isLegacyDeadProject && rawUrl ? rawUrl : DEFAULT_SUPABASE_URL;
+    const SUPABASE_PUBLISHABLE_KEY = !isLegacyDeadProject && rawKey ? rawKey : DEFAULT_SUPABASE_PUBLISHABLE_KEY;
 
     const request = getRequest();
 

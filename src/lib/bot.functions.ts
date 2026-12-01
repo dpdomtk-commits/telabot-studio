@@ -374,7 +374,8 @@ export const registerCashBotAccount = createServerFn({ method: "POST" })
   .validator((data: unknown) => registerAccountSchema.parse(data))
   .handler(async ({ data }): Promise<{ autoConfirmed: boolean; message?: string }> => {
     try {
-      const serviceKey = process.env["SUPABASE_SERVICE_ROLE_KEY"] || "";
+      const rawUrl = process.env["SUPABASE_URL"] || process.env["VITE_SUPABASE_URL"] || "";
+      const serviceKey = rawUrl.includes("ebqpealelsdxzvsxbeej") ? "" : (process.env["SUPABASE_SERVICE_ROLE_KEY"] || "");
       if (!serviceKey || serviceKey.startsWith("sb_publishable_")) {
         return { autoConfirmed: false };
       }
