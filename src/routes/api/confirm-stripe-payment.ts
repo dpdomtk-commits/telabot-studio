@@ -23,12 +23,13 @@ export const Route = createFileRoute("/api/confirm-stripe-payment")({
             return Response.json({ ok: saved });
           }
 
-          const { payment_id, lead_id, bot_id, plan_name, price, currency } = body;
+          const { payment_id, lead_id, bot_id, plan_name, price, currency, provider } = body;
+          const resolvedProvider = provider === "stripe" ? "stripe" : "whop";
 
           let targetPaymentId = payment_id;
 
-          // Se payment_id não foi passado ou é temporário (começa com stripe-), tenta encontrar pelo lead e bot
-          if (!targetPaymentId || targetPaymentId.startsWith("stripe-")) {
+          // Se payment_id não foi passado ou é temporário (começa com stripe- ou whop-), tenta encontrar pelo lead e bot
+          if (!targetPaymentId || targetPaymentId.startsWith("stripe-") || targetPaymentId.startsWith("whop-")) {
             if (lead_id) {
               const { data: found } = await supabaseAdmin
                 .from("payments")
@@ -45,7 +46,7 @@ export const Route = createFileRoute("/api/confirm-stripe-payment")({
           }
 
           // Se ainda assim não encontrar, cria o registro imediatamente para aprovação
-          if (!targetPaymentId || targetPaymentId.startsWith("stripe-")) {
+          if (!targetPaymentId || targetPaymentId.startsWith("stripe-") || targetPaymentId.startsWith("whop-")) {
             let userId = "00000000-0000-0000-0000-000000000000";
             if (bot_id) {
               const { data: bot } = await supabaseAdmin
@@ -66,7 +67,7 @@ export const Route = createFileRoute("/api/confirm-stripe-payment")({
                 amount_cents: amountCents,
                 currency: (currency || "USD").toUpperCase(),
                 method: "card",
-                provider: "stripe",
+                provider: resolvedProvider,
                 status: "pending",
                 product_name: plan_name || "Acesso VIP",
                 description: `Plano Internacional ${plan_name || "VIP"}`,

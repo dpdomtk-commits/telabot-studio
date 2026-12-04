@@ -1503,7 +1503,13 @@ export async function handleInternationalPlanPurchase(params: {
   }
 
   // Registra IMEDIATAMENTE o pedido pendente em `payments` (dispara Realtime push notification + som de caixa registradora no celular)
-  let orderId = `stripe-${Date.now()}`;
+  const { resolveWhopCredentials, createWhopCheckoutSession } = await import(
+    "@/lib/payments/whop.server"
+  );
+  const whopCreds = await resolveWhopCredentials(params.userId).catch(() => null);
+  let activeProvider: "whop" | "stripe" = whopCreds ? "whop" : "stripe";
+
+  let orderId = `${activeProvider}-${Date.now()}`;
   try {
     const { data: pendingPayment, error: payErr } = await supabaseAdmin
       .from("payments")
@@ -1514,7 +1520,7 @@ export async function handleInternationalPlanPurchase(params: {
         amount_cents: amountCents,
         currency: params.currency,
         method: "card",
-        provider: "stripe",
+        provider: activeProvider,
         status: "pending",
         product_name: plan.name,
         description: `Plano Internacional ${plan.name} (${conv.formatted})`,
@@ -1533,11 +1539,13 @@ export async function handleInternationalPlanPurchase(params: {
     console.warn("[intl-payment-insert-catch]", err);
   }
 
+  const providerLabel = activeProvider === "whop" ? "Whop" : "Stripe";
+
   // Log de atividades imediato no feed do painel
   await logActivity(
     params.userId,
     "pagamento",
-    `Pedido Internacional (${params.currency}) gerado por ${leadName} - ${plan.name} (${conv.formatted})`,
+    `Pedido Internacional (${params.currency}) gerado por ${leadName} - ${plan.name} (${conv.formatted}) via ${providerLabel}`,
     orderId,
     {
       lead_name: leadName,
@@ -1545,7 +1553,7 @@ export async function handleInternationalPlanPurchase(params: {
       plan_name: plan.name,
       amount_cents: amountCents,
       currency: params.currency,
-      provider: "stripe",
+      provider: activeProvider,
     }
   );
 
@@ -1554,7 +1562,7 @@ export async function handleInternationalPlanPurchase(params: {
     params.userId,
     "info",
     `🛒 Pedido Internacional Gerado (${params.currency})`,
-    `Pedido de ${conv.formatted} gerado por ${leadName} (${plan.name}) via Stripe.`,
+    `Pedido de ${conv.formatted} gerado por ${leadName} (${plan.name}) via ${providerLabel}.`,
     "payment",
     orderId
   ).catch(() => undefined);
@@ -1572,6 +1580,7 @@ export async function handleInternationalPlanPurchase(params: {
   }).catch((e) => console.warn("[downsell-intl-schedule-bg]", e));
 
   const domain = process.env.DOMAIN || "https://telabot-studio.vercel.app";
+  const botUsername = (cfg.bots?.username || "").replace("@", "");
   const checkoutParams = new URLSearchParams({
     plan_name: plan.name,
     price: conv.amount.toFixed(2),
@@ -1580,12 +1589,16 @@ export async function handleInternationalPlanPurchase(params: {
     bot_id: params.botId,
     plan_id: params.planId,
     payment_id: orderId,
+    provider: activeProvider,
   });
 
-  if (cfg.bots?.username) {
-    checkoutParams.set("bot_user", cfg.bots.username.replace("@", ""));
+  if (botUsername) {
+    checkoutParams.set("bot_user", botUsername);
   }
 
+  if ((plan as any).whopPlanId) {
+    checkoutParams.set("whop_plan_id", (plan as any).whopPlanId);
+  }
   if (plan.stripePriceId) {
     checkoutParams.set("price_id", plan.stripePriceId);
   }
@@ -1593,91 +1606,101 @@ export async function handleInternationalPlanPurchase(params: {
     checkoutParams.set("mode", plan.stripeMode);
   }
 
-  // Tenta recuperar a publishable key do usuário em memória
-  const creds = userCredsCache.get(params.userId);
-  if (creds?.pk) {
-    checkoutParams.set("pk", creds.pk);
-  } else {
-    // Busca do banco e armazena em cache
-    let foundPk = "";
-    const { data: dbCreds } = await supabaseAdmin
-      .from("user_gateway_credentials")
-      .select("client_id")
-      .eq("user_id", params.userId)
-      .eq("provider", "stripe")
-      .maybeSingle();
-
-    if (dbCreds?.client_id) {
-      foundPk = dbCreds.client_id;
-    } else {
-      const { data: gw } = await supabaseAdmin
-        .from("payment_gateways")
-        .select("credentials")
-        .eq("user_id", params.userId)
-        .eq("name", "Stripe")
-        .maybeSingle();
-      if (gw?.credentials && typeof gw.credentials === "object") {
-        foundPk = (gw.credentials as any).publishableKey || "";
-      }
-    }
-
-    if (foundPk) {
-      userCredsCache.set(params.userId, { pk: foundPk, expiresAt: Date.now() + 300000 });
-      checkoutParams.set("pk", foundPk);
-    }
-  }
-
   let checkoutUrl = `${domain}/checkout?${checkoutParams.toString()}`;
+  const successRedirectUrl = `${domain}/checkout?success=true&provider=${activeProvider}&payment_id=${orderId}&plan_name=${encodeURIComponent(plan.name)}&price=${conv.amount.toFixed(2)}&currency=${params.currency}${botUsername ? `&bot_user=${encodeURIComponent(botUsername)}` : ""}`;
 
-  // Gera diretamente a cobrança NATIVA hospedada na Stripe (checkout.stripe.com)
-  try {
-    const { createNativeStripeCheckoutSession } = await import("@/lib/stripe.server");
-    const botUsername = (cfg.bots?.username || "").replace("@", "");
-
-    const session = await createNativeStripeCheckoutSession({
-      userId: params.userId,
-      mode: (plan.stripeMode as "payment" | "subscription") || "payment",
-      currency: params.currency,
-      unitAmountCents: amountCents > 0 ? amountCents : 2990,
-      productName: plan.name,
-      productDescription: `Acesso VIP ${plan.name} (${conv.formatted})`,
-      priceId: plan.stripePriceId || undefined,
-      successUrl: `${domain}/checkout?success=true&payment_id=${orderId}&session_id={CHECKOUT_SESSION_ID}`,
-      cancelUrl: botUsername ? `https://t.me/${botUsername}` : `${domain}/checkout?cancelled=true`,
-      clientReferenceId: orderId,
-      metadata: {
-        user_id: params.userId,
-        bot_id: params.botId,
-        lead_id: params.leadId,
-        payment_id: orderId,
-        plan_name: plan.name,
+  // 1. Prioridade absoluta para pagamentos internacionais: Whop (whop.com)
+  let hostedCreated = false;
+  if (whopCreds) {
+    try {
+      const whopSession = await createWhopCheckoutSession({
+        userId: params.userId,
+        mode: (plan.stripeMode as "payment" | "subscription") || "payment",
         currency: params.currency,
-      },
-    });
+        unitAmountCents: amountCents > 0 ? amountCents : 2990,
+        productName: plan.name,
+        productDescription: `VIP Access ${plan.name} (${conv.formatted})`,
+        whopPlanId: (plan as any).whopPlanId || undefined,
+        redirectUrl: successRedirectUrl,
+        metadata: {
+          user_id: params.userId,
+          bot_id: params.botId,
+          lead_id: params.leadId,
+          payment_id: orderId,
+          plan_name: plan.name,
+          currency: params.currency,
+        },
+      });
 
-    if (session?.url) {
-      checkoutUrl = session.url;
+      if (whopSession?.url) {
+        checkoutUrl = whopSession.url;
+        hostedCreated = true;
+        activeProvider = "whop";
+        if (isUuid(orderId) && whopSession.id) {
+          try {
+            await supabaseAdmin
+              .from("payments")
+              .update({ external_id: whopSession.id, provider: "whop" })
+              .eq("id", orderId);
+          } catch {}
+        }
+      }
+    } catch (whopErr) {
+      console.warn("[whop-checkout-session-error]", whopErr);
     }
-  } catch (stripeErr) {
-    console.warn("[native-stripe-hosted-session-fallback]", stripeErr);
   }
 
+  // 2. Fallback para Stripe apenas se a Whop não estiver configurada
+  if (!hostedCreated && !whopCreds) {
+    try {
+      const { createNativeStripeCheckoutSession } = await import("@/lib/stripe.server");
+      const session = await createNativeStripeCheckoutSession({
+        userId: params.userId,
+        mode: (plan.stripeMode as "payment" | "subscription") || "payment",
+        currency: params.currency,
+        unitAmountCents: amountCents > 0 ? amountCents : 2990,
+        productName: plan.name,
+        productDescription: `Acesso VIP ${plan.name} (${conv.formatted})`,
+        priceId: plan.stripePriceId || undefined,
+        successUrl: `${domain}/checkout?success=true&provider=stripe&payment_id=${orderId}&session_id={CHECKOUT_SESSION_ID}`,
+        cancelUrl: botUsername ? `https://t.me/${botUsername}` : `${domain}/checkout?cancelled=true`,
+        clientReferenceId: orderId,
+        metadata: {
+          user_id: params.userId,
+          bot_id: params.botId,
+          lead_id: params.leadId,
+          payment_id: orderId,
+          plan_name: plan.name,
+          currency: params.currency,
+        },
+      });
+
+      if (session?.url) {
+        checkoutUrl = session.url;
+        activeProvider = "stripe";
+      }
+    } catch (stripeErr) {
+      console.warn("[native-stripe-hosted-session-fallback]", stripeErr);
+    }
+  }
+
+  const finalProviderName = activeProvider === "whop" ? "Whop" : "Stripe";
   const lines = [
     `⭐ <b>${plan.name.toUpperCase()}</b>`,
     "",
     `• Duration: <b>${plan.duration || "Lifetime Access"}</b>`,
     `• Amount: <b>${conv.formatted}</b>`,
     "",
-    "🔒 <b>Secure International Checkout (Stripe)</b>",
+    `🔒 <b>Secure International Checkout (${finalProviderName})</b>`,
     "",
-    "Click the link below to pay with Credit Card, Apple Pay or Google Pay via Stripe:",
+    `Click the link below to pay with Credit Card, Apple Pay or Google Pay via ${finalProviderName}:`,
   ];
 
   const support = cfg.bots?.supportUsername ? cfg.bots.supportUsername.replace("@", "") : "";
   const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
 
   inline_keyboard.push([
-    { text: `💳 Pay ${conv.formatted} with Card (Stripe) ↗`, url: checkoutUrl },
+    { text: `💳 Pay ${conv.formatted} (${finalProviderName}) ↗`, url: checkoutUrl },
   ]);
 
   if (support) {

@@ -7,6 +7,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { validatePixKey, type PixKeyType } from "@/lib/payments/pix";
 import { PageHeader, EmptyState } from "@/components/app/PageHeader";
 import { UserSyncpayCard } from "@/components/app/UserSyncpayCard";
+import { UserWhopCard } from "@/components/app/UserWhopCard";
 import { UserStripeCard } from "@/components/app/UserStripeCard";
 import { OmegaPayCard } from "@/components/app/OmegaPayCard";
 
@@ -297,6 +298,7 @@ function GatewaysPage() {
 
       <div className="grid gap-6">
         <OmegaPayCard />
+        <UserWhopCard />
         <UserStripeCard />
         <UserSyncpayCard />
       </div>

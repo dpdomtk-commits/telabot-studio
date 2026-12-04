@@ -89,6 +89,7 @@ export type AdvancedFlowConfig = {
       deliveryType?: "fallback" | "custom";
       deliveryCustomDestination?: string;
       hasCustomOrderBump?: boolean;
+      whopPlanId?: string;
       stripePriceId?: string;
       stripeMode?: "payment" | "subscription";
     }[];

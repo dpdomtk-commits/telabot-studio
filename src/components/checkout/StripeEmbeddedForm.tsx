@@ -17,9 +17,11 @@ export function StripeEmbeddedForm({
   leadId,
   botId,
   planId,
+  whopPlanId,
   priceId,
   paymentId,
   botUser,
+  provider = "whop",
 }: {
   planName?: string;
   price?: string | number;
@@ -29,11 +31,14 @@ export function StripeEmbeddedForm({
   leadId?: string;
   botId?: string;
   planId?: string;
+  whopPlanId?: string;
   priceId?: string;
   paymentId?: string;
   botUser?: string;
+  provider?: string;
   customPublishableKey?: string;
 }) {
+  const providerLabel = provider === "stripe" ? "Stripe" : "Whop";
   const [isSuccess, setIsSuccess] = useState(false);
   const [redirectError, setRedirectError] = useState<string | null>(null);
   const [isCancelled, setIsCancelled] = useState(false);
@@ -52,23 +57,25 @@ export function StripeEmbeddedForm({
           lead_id: leadId,
           bot_id: botId,
           plan_id: planId,
+          whop_plan_id: whopPlanId,
           price_id: priceId,
           payment_id: paymentId,
           bot_user: botUser,
+          provider,
         }),
       });
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.url) {
-        throw new Error(data?.error || "Não foi possível iniciar o checkout da Stripe.");
+        throw new Error(data?.error || `Não foi possível iniciar o checkout da ${providerLabel}.`);
       }
 
       window.location.replace(data.url);
     } catch (err: any) {
-      console.error("[stripe-redirect-error]", err);
-      setRedirectError(err?.message || "Falha ao redirecionar para a Stripe.");
+      console.error("[intl-redirect-error]", err);
+      setRedirectError(err?.message || `Falha ao redirecionar para a ${providerLabel}.`);
     }
-  }, [planName, price, currency, mode, leadId, botId, planId, priceId, paymentId, botUser]);
+  }, [planName, price, currency, mode, leadId, botId, planId, whopPlanId, priceId, paymentId, botUser, provider, providerLabel]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -109,7 +116,7 @@ export function StripeEmbeddedForm({
           <h2 className="text-2xl font-black text-white pt-2">Parabéns! Acesso Liberado</h2>
           <p className="text-sm text-zinc-300 max-w-md mx-auto">
             Seu pagamento de <strong>{priceFormatted}</strong> para o plano{" "}
-            <strong>{planName}</strong> foi aprovado com sucesso via Stripe!
+            <strong>{planName}</strong> foi aprovado com sucesso via {providerLabel}!
           </p>
         </div>
 
@@ -145,7 +152,7 @@ export function StripeEmbeddedForm({
             <AlertCircle className="size-8" />
           </div>
           <div className="space-y-2">
-            <h2 className="text-lg font-bold text-white">Erro ao abrir pagamento Stripe</h2>
+            <h2 className="text-lg font-bold text-white">Erro ao abrir pagamento {providerLabel}</h2>
             <p className="text-xs text-rose-300">{redirectError}</p>
           </div>
           <button
@@ -172,7 +179,7 @@ export function StripeEmbeddedForm({
             onClick={redirectToStripeCheckout}
             className="w-full py-3.5 px-6 rounded-2xl bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-400 hover:to-blue-500 text-white font-bold text-sm transition cursor-pointer"
           >
-            Ir para o Checkout Oficial da Stripe ({priceFormatted})
+            Ir para o Checkout Oficial da {providerLabel} ({priceFormatted})
           </button>
         </>
       ) : (
@@ -182,12 +189,12 @@ export function StripeEmbeddedForm({
             <h2 className="text-lg font-black text-white">{planName}</h2>
             <p className="text-sm font-bold text-emerald-400">{priceFormatted}</p>
             <p className="text-xs text-zinc-400 pt-1">
-              Redirecionando para o ambiente oficial da Stripe...
+              Redirecionando para o ambiente oficial da {providerLabel}...
             </p>
           </div>
           <div className="pt-2 flex items-center justify-center gap-2 text-[11px] text-zinc-500">
             <ShieldCheck className="size-4 text-emerald-400" />
-            <span>Checkout hospedado e protegido por Stripe</span>
+            <span>Checkout hospedado e protegido por {providerLabel}</span>
           </div>
         </>
       )}

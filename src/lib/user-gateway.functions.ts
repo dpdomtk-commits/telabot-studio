@@ -493,4 +493,285 @@ export const disconnectMyStripe = createServerFn({ method: "POST" })
     return { ok: true, message: "Stripe desconectada com sucesso" };
   });
 
+export type UserWhopStatus = {
+  configured: boolean;
+  companyId: string;
+  apiKeyMasked: string;
+  productId: string;
+  webhookSecretMasked: string;
+  status: "disconnected" | "connected" | "error";
+  lastError: string | null;
+  lastCheckedAt: string | null;
+  webhookUrl: string;
+};
+
+const emptyWhop = (webhookUrl: string): UserWhopStatus => ({
+  configured: false,
+  companyId: "",
+  apiKeyMasked: "",
+  productId: "",
+  webhookSecretMasked: "",
+  status: "disconnected",
+  lastError: null,
+  lastCheckedAt: null,
+  webhookUrl,
+});
+
+function maskSecret(val: string): string {
+  if (!val) return "";
+  if (val.length <= 12) return "••••••••";
+  return `${val.slice(0, 8)}••••${val.slice(-4)}`;
+}
+
+/** Estado da Whop do próprio usuário (Pagamentos Internacionais USD/EUR/GBP). */
+export const getMyWhop = createServerFn({ method: "GET" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<UserWhopStatus> => {
+    const { whopWebhookUrl } = await import("@/lib/payments/whop.server");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const webhookUrl = whopWebhookUrl();
+
+    const db = context.supabase ?? supabaseAdmin;
+
+    const { data } = await db
+      .from("user_gateway_credentials")
+      .select("client_id,client_secret,status,last_error,last_checked_at")
+      .eq("user_id", context.userId)
+      .eq("provider", "whop")
+      .maybeSingle();
+
+    let companyId = data?.client_id ?? "";
+    let apiKey = "";
+    let productId = "";
+    let webhookSecret = "";
+    let status = (data?.status as UserWhopStatus["status"]) ?? "disconnected";
+    let lastError = data?.last_error ?? null;
+    let lastCheckedAt = data?.last_checked_at ?? null;
+
+    if (data?.client_secret) {
+      try {
+        const parsed = JSON.parse(data.client_secret);
+        apiKey = parsed.apiKey || "";
+        productId = parsed.productId || "";
+        webhookSecret = parsed.webhookSecret || "";
+      } catch {
+        apiKey = data.client_secret;
+      }
+    }
+
+    if (!apiKey) {
+      try {
+        const { data: gw } = await db
+          .from("payment_gateways")
+          .select("credentials, updated_at")
+          .eq("user_id", context.userId)
+          .eq("name", "Whop")
+          .maybeSingle();
+
+        if (gw?.credentials && typeof gw.credentials === "object") {
+          const c = gw.credentials as Record<string, any>;
+          if (c.apiKey) {
+            apiKey = String(c.apiKey);
+            companyId = String(c.companyId || "");
+            productId = String(c.productId || "");
+            webhookSecret = String(c.webhookSecret || "");
+            status = (c.status as UserWhopStatus["status"]) || "connected";
+            lastError = c.last_error || null;
+            lastCheckedAt = c.last_checked_at || gw.updated_at || null;
+          }
+        }
+      } catch {}
+    }
+
+    if (!apiKey) return emptyWhop(webhookUrl);
+
+    return {
+      configured: true,
+      companyId,
+      apiKeyMasked: maskSecret(apiKey),
+      productId,
+      webhookSecretMasked: maskSecret(webhookSecret),
+      status,
+      lastError,
+      lastCheckedAt,
+      webhookUrl,
+    };
+  });
+
+/** Salva e valida as credenciais Whop do usuário para pagamentos internacionais. */
+export const saveMyWhop = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .validator((data: unknown) =>
+    z
+      .object({
+        apiKey: z.string().trim().min(10, "Informe uma API Key válida da Whop").max(400),
+        companyId: z.string().trim().min(4, "Informe o Company ID (biz_...)").max(120),
+        productId: z.string().trim().max(120).optional().default(""),
+        webhookSecret: z.string().trim().max(300).optional().default(""),
+      })
+      .parse(data),
+  )
+  .handler(async ({ data, context }): Promise<{ ok: boolean; message: string }> => {
+    const { testWhopConnection, packWhopSecret } = await import("@/lib/payments/whop.server");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const db = context.supabase ?? supabaseAdmin;
+
+    const check = await testWhopConnection({
+      apiKey: data.apiKey,
+      companyId: data.companyId,
+    });
+
+    const packedSecret = packWhopSecret({
+      apiKey: data.apiKey,
+      companyId: data.companyId,
+      productId: data.productId,
+      webhookSecret: data.webhookSecret,
+    } as any);
+
+    const now = new Date().toISOString();
+    let saved = false;
+
+    const { error } = await db.from("user_gateway_credentials").upsert(
+      {
+        user_id: context.userId,
+        provider: "whop",
+        client_id: data.companyId,
+        client_secret: packedSecret,
+        status: check.ok ? "connected" : "error",
+        last_error: check.ok ? null : check.message,
+        last_checked_at: now,
+      },
+      { onConflict: "user_id,provider" },
+    );
+
+    if (!error) {
+      saved = true;
+    } else {
+      console.warn("[saveMyWhop-fallback-to-payment_gateways]", error.message);
+      try {
+        const payload = {
+          apiKey: data.apiKey,
+          companyId: data.companyId,
+          productId: data.productId || "",
+          webhookSecret: data.webhookSecret || "",
+          status: check.ok ? "connected" : "error",
+          last_error: check.ok ? null : check.message,
+          last_checked_at: now,
+        };
+        const { data: existingGw } = await db
+          .from("payment_gateways")
+          .select("id")
+          .eq("user_id", context.userId)
+          .eq("name", "Whop")
+          .maybeSingle();
+
+        if (existingGw?.id) {
+          const { error: updErr } = await db
+            .from("payment_gateways")
+            .update({ credentials: payload, is_active: true, updated_at: now })
+            .eq("id", existingGw.id);
+          if (!updErr) saved = true;
+        } else {
+          const { error: insErr } = await db.from("payment_gateways").insert({
+            user_id: context.userId,
+            name: "Whop",
+            provider: "custom",
+            is_active: true,
+            credentials: payload,
+          });
+          if (!insErr) saved = true;
+        }
+      } catch (fbErr) {
+        console.warn("[saveMyWhop-fallback-failed]", fbErr);
+      }
+    }
+
+    if (!saved && error) return { ok: false, message: error.message };
+
+    return {
+      ok: check.ok,
+      message: check.ok
+        ? check.message
+        : `Credenciais salvas com aviso: ${check.message}`,
+    };
+  });
+
+/** Revalida a conexão Whop já salva. */
+export const testMyWhop = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<{ ok: boolean; message: string }> => {
+    const { testWhopConnection } = await import("@/lib/payments/whop.server");
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const db = context.supabase ?? supabaseAdmin;
+
+    const { data } = await db
+      .from("user_gateway_credentials")
+      .select("client_id,client_secret")
+      .eq("user_id", context.userId)
+      .eq("provider", "whop")
+      .maybeSingle();
+
+    let companyId = data?.client_id || "";
+    let apiKey = "";
+    if (data?.client_secret) {
+      try {
+        const parsed = JSON.parse(data.client_secret);
+        apiKey = parsed.apiKey || "";
+      } catch {
+        apiKey = data.client_secret;
+      }
+    }
+
+    if (!apiKey) {
+      const { data: gw } = await db
+        .from("payment_gateways")
+        .select("credentials")
+        .eq("user_id", context.userId)
+        .eq("name", "Whop")
+        .maybeSingle();
+      if (gw?.credentials && typeof gw.credentials === "object") {
+        const c = gw.credentials as Record<string, any>;
+        apiKey = c.apiKey || "";
+        companyId = c.companyId || "";
+      }
+    }
+
+    if (!apiKey) return { ok: false, message: "Nenhuma credencial Whop salva" };
+
+    const check = await testWhopConnection({ apiKey, companyId });
+    await db
+      .from("user_gateway_credentials")
+      .update({
+        status: check.ok ? "connected" : "error",
+        last_error: check.ok ? null : check.message,
+        last_checked_at: new Date().toISOString(),
+      })
+      .eq("user_id", context.userId)
+      .eq("provider", "whop");
+
+    return { ok: check.ok, message: check.message };
+  });
+
+/** Remove as credenciais Whop do usuário. */
+export const disconnectMyWhop = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
+  .handler(async ({ context }): Promise<{ ok: boolean; message: string }> => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const db = context.supabase ?? supabaseAdmin;
+
+    await db
+      .from("user_gateway_credentials")
+      .delete()
+      .eq("user_id", context.userId)
+      .eq("provider", "whop");
+
+    await db
+      .from("payment_gateways")
+      .delete()
+      .eq("user_id", context.userId)
+      .eq("name", "Whop");
+
+    return { ok: true, message: "Whop desconectada com sucesso" };
+  });
+
 
