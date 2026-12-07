@@ -749,14 +749,35 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
                 ],
               ],
             };
+            const { cfg } = await getCachedBotConfig(bot.id);
+            const enWelcome = cfg.welcome?.messageEn?.trim() || "";
+            const currencyPrompt = "Choose a currency to make the payment:";
+            const textEn = enWelcome ? `${enWelcome}\n\n${currencyPrompt}` : currencyPrompt;
             if (cbMessageId) {
+              const hasMedia = (cfg.welcome?.media ?? []).some((m: any) => Boolean(m?.fileId || m?.url));
+              if (textEn.length <= 1024) {
+                if (hasMedia) {
+                  const capRes = await telegramMod.editMessageCaption(
+                    bot.token,
+                    chatId,
+                    cbMessageId,
+                    textEn,
+                    currencyMarkup,
+                  );
+                  if (capRes.ok) return Response.json({ ok: true });
+                }
+                const txtRes = await telegramMod.editMessageText(
+                  bot.token,
+                  chatId,
+                  cbMessageId,
+                  textEn,
+                  currencyMarkup,
+                );
+                if (txtRes.ok) return Response.json({ ok: true });
+              }
               await editMessageReplyMarkup(bot.token, chatId, cbMessageId, currencyMarkup);
               return Response.json({ ok: true });
             }
-            const { cfg } = await getCachedBotConfig(bot.id);
-            const textEn =
-              cfg.welcome?.messageEn ||
-              "Hello! Welcome to our VIP service. 👋\n\nPlease choose your preferred currency below to view our exclusive plans:";
             await sendMessage(bot.token, chatId, textEn, currencyMarkup);
             return Response.json({ ok: true });
           }

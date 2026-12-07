@@ -1160,13 +1160,17 @@ export async function handleLanguageSelect(params: {
 
   const { cfg } = await getCachedBotConfig(params.botId, params.userId);
 
+  const enWelcome = cfg.welcome?.messageEn?.trim() || "";
+  const currencyPrompt = "Choose a currency to make the payment:";
+  const enCurrencyText = enWelcome
+    ? `${enWelcome}\n\n${currencyPrompt}`
+    : currencyPrompt;
+
   const payload =
     params.language === "pt"
       ? buildBrlPlansPayload(cfg)
       : {
-          text:
-            cfg.welcome?.messageEn?.trim() ||
-            "Hello! Welcome to our VIP service. 👋\n\nPlease choose your preferred currency below to view our exclusive plans:",
+          text: enCurrencyText,
           replyMarkup: {
             inline_keyboard: [
               [
@@ -1271,8 +1275,34 @@ export async function handleCurrencySelect(params: {
     { text: "🌐 Change Currency", callback_data: "nav:curr" },
   ]);
 
-  // Substituição in-place dos botões sem enviar nova mensagem e sem alterar texto/mídia
+  // Substituição in-place mantendo a mídia intacta e removendo o prompt de moeda ao exibir os planos
+  const hasWelcomeMedia = (cfg.welcome?.media ?? []).some((m: any) => Boolean(m?.fileId || m?.url));
+  const plansTextEn =
+    cfg.welcome?.messageEn?.trim() ||
+    `⭐ Choose your VIP plan (${params.currency}):`;
+
   if (params.messageId) {
+    if (plansTextEn.length <= 1024) {
+      if (hasWelcomeMedia) {
+        const capRes = await editMessageCaption(
+          params.token,
+          params.chatId,
+          params.messageId,
+          plansTextEn,
+          { inline_keyboard },
+        );
+        if (capRes.ok) return;
+      }
+      const txtRes = await editMessageText(
+        params.token,
+        params.chatId,
+        params.messageId,
+        plansTextEn,
+        { inline_keyboard },
+      );
+      if (txtRes.ok) return;
+    }
+
     const editRes = await editMessageReplyMarkup(params.token, params.chatId, params.messageId, {
       inline_keyboard,
     });
