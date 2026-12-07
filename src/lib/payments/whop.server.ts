@@ -72,9 +72,28 @@ export function packWhopSecret(creds: {
 }
 
 /**
- * Resolve as credenciais da Whop para o usuário informado (ou utiliza as credenciais globais da plataforma).
+ * Resolve as credenciais da Whop.
+ * MODELO RECEBEDORA CENTRAL DA PLATAFORMA:
+ * Todas as vendas internacionais (do admin e de todos os clientes cadastrados)
+ * caem diretamente na conta Whop central da plataforma (`WHOP_API_KEY` / `WHOP_COMPANY_ID`).
+ * O saldo líquido de cada vendedor (após taxa de 9,9%) é creditado visualmente na carteira
+ * interna (`wallets`) para distribuição sob demanda pelo administrador.
  */
 export async function resolveWhopCredentials(userId?: string): Promise<WhopCredentials | null> {
+  // 1. Prioridade absoluta: conta Whop central da plataforma (recebedora global de todos os clientes)
+  const envApiKey = (process.env.WHOP_API_KEY || "").trim();
+  const envCompanyId = (process.env.WHOP_COMPANY_ID || "").trim();
+  if (isValidWhopApiKey(envApiKey) && envCompanyId) {
+    return {
+      apiKey: envApiKey,
+      companyId: envCompanyId,
+      productId: (process.env.WHOP_PRODUCT_ID || "").trim() || undefined,
+      defaultPlanId: (process.env.WHOP_PLAN_ID || "").trim() || undefined,
+      webhookSecret: (process.env.WHOP_WEBHOOK_SECRET || "").trim() || undefined,
+    };
+  }
+
+  // 2. Fallback para credenciais salvas no banco (ex.: ambiente local sem env vars)
   if (userId) {
     try {
       const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
@@ -121,18 +140,6 @@ export async function resolveWhopCredentials(userId?: string): Promise<WhopCrede
     } catch (e) {
       console.warn("[resolveWhopCredentials-err]", e);
     }
-  }
-
-  const envApiKey = (process.env.WHOP_API_KEY || "").trim();
-  const envCompanyId = (process.env.WHOP_COMPANY_ID || "").trim();
-  if (isValidWhopApiKey(envApiKey)) {
-    return {
-      apiKey: envApiKey,
-      companyId: envCompanyId,
-      productId: (process.env.WHOP_PRODUCT_ID || "").trim() || undefined,
-      defaultPlanId: (process.env.WHOP_PLAN_ID || "").trim() || undefined,
-      webhookSecret: (process.env.WHOP_WEBHOOK_SECRET || "").trim() || undefined,
-    };
   }
 
   return null;

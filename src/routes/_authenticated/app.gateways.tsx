@@ -124,11 +124,22 @@ function toCents(value: string) {
   return Number.isFinite(n) && n > 0 ? Math.round(n * 100) : 0;
 }
 
+const ADMIN_EMAILS = ["dpz09@hotmail.com", "dpdomtk@gmail.com"];
+
 function GatewaysPage() {
   const qc = useQueryClient();
   const [open, setOpen] = useState(false);
   const [form, setForm] = useState(emptyForm);
   const [splitGateway, setSplitGateway] = useState<GatewayRow | null>(null);
+
+  const { data: currentUserEmail } = useQuery({
+    queryKey: ["current-user-email-gateways"],
+    queryFn: async () => {
+      const { data: u } = await supabase.auth.getUser();
+      return (u.user?.email || "").trim().toLowerCase();
+    },
+  });
+  const isPlatformAdmin = Boolean(currentUserEmail && ADMIN_EMAILS.includes(currentUserEmail));
 
   const { data, isLoading } = useQuery({
     queryKey: ["gateways"],
@@ -297,10 +308,54 @@ function GatewaysPage() {
       />
 
       <div className="grid gap-6">
-        <OmegaPayCard />
-        <UserWhopCard />
-        <UserStripeCard />
-        <UserSyncpayCard />
+        {isPlatformAdmin ? (
+          <>
+            <div className="rounded-2xl border border-orange-500/40 bg-orange-500/10 p-4 text-xs text-orange-100 flex flex-wrap items-center justify-between gap-2">
+              <span>
+                <strong className="text-orange-300">Recebedora Central da Plataforma Ativa:</strong> Todas as vendas internacionais (suas e de todos os clientes cadastrados) são recebidas diretamente na sua conta <strong>Whop</strong>, e o PIX continua na gateway PIX atual. O saldo dos clientes é visual (já descontando 9,9%) para distribuição sob demanda.
+              </span>
+              <Badge className="bg-orange-500/20 text-orange-300 border border-orange-500/40">
+                Admin Recebedor
+              </Badge>
+            </div>
+            <OmegaPayCard />
+            <UserWhopCard />
+            <UserStripeCard />
+            <UserSyncpayCard />
+          </>
+        ) : (
+          <div className="panel p-6 border border-cyan-500/30 space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <h3 className="font-display text-lg font-bold text-white">
+                  Gateways Oficiais CASH BOT — Ativas Automaticamente
+                </h3>
+                <p className="text-sm text-muted-foreground mt-1">
+                  Você não precisa configurar chaves ou contas externas. Seu bot já nasce pronto para receber PIX no Brasil e pagamentos internacionais em USD, EUR e GBP via Whop.
+                </p>
+              </div>
+              <Badge className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/40">
+                100% Ativas
+              </Badge>
+            </div>
+            <div className="grid gap-3 sm:grid-cols-2">
+              <div className="rounded-xl border border-white/10 bg-black/40 p-4 space-y-1">
+                <p className="text-xs font-bold text-cyan-400 uppercase tracking-wider">Brasil (BRL)</p>
+                <p className="text-sm font-semibold text-white">PIX Instantâneo (OmegaPay)</p>
+                <p className="text-xs text-zinc-400">
+                  Taxa: <strong>9,9%</strong> por venda aprovada · Confirmação automática e entrega VIP na hora.
+                </p>
+              </div>
+              <div className="rounded-xl border border-orange-500/30 bg-orange-950/15 p-4 space-y-1">
+                <p className="text-xs font-bold text-orange-400 uppercase tracking-wider">Internacional (USD / EUR / GBP)</p>
+                <p className="text-sm font-semibold text-white">Whop Checkout (Cartão, Apple Pay e Google Pay)</p>
+                <p className="text-xs text-zinc-400">
+                  Taxa: <strong>9,9%</strong> por venda aprovada (mín. US$ 10) · Antecipação de saque em 7 dias por apenas <strong>10%</strong>.
+                </p>
+              </div>
+            </div>
+          </div>
+        )}
       </div>
 
 

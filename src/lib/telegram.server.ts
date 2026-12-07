@@ -1624,6 +1624,8 @@ export async function handleInternationalPlanPurchase(params: {
         redirectUrl: successRedirectUrl,
         metadata: {
           user_id: params.userId,
+          seller_user_id: params.userId,
+          platform_receiver: "central_whop",
           bot_id: params.botId,
           lead_id: params.leadId,
           payment_id: orderId,
@@ -1667,6 +1669,8 @@ export async function handleInternationalPlanPurchase(params: {
         clientReferenceId: orderId,
         metadata: {
           user_id: params.userId,
+          seller_user_id: params.userId,
+          platform_receiver: "central_whop",
           bot_id: params.botId,
           lead_id: params.leadId,
           payment_id: orderId,

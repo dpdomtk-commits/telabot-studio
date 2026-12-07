@@ -185,22 +185,22 @@ function FinancePage() {
           </span>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-bold text-white text-sm">Gateway Nativa CASH BOT — PIX & Pagamentos Internacionais</h3>
+              <h3 className="font-bold text-white text-sm">Gateway Nativa CASH BOT — PIX & Whop Internacional</h3>
               <Badge className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px]">
                 Ativa e Conectada
               </Badge>
             </div>
             <p className="text-xs text-zinc-400">
-              A menor taxa do mercado: 10% na venda aprovada e 10% para antecipar o saque em 10 dias.
+              A menor taxa do mercado: 9,9% na venda aprovada (PIX e Internacional) e apenas 10% para antecipar o saque em 7 dias (metade da concorrência). Saldo visual creditado na hora com repasse sob demanda.
             </p>
           </div>
         </div>
         <div className="flex flex-wrap items-center gap-2 shrink-0">
           <Badge variant="outline" className="border-cyan-500/40 bg-cyan-500/10 text-cyan-300 text-xs font-semibold px-3 py-1">
-            Taxa na Venda: 10%
+            Taxa na Venda: 9,9%
           </Badge>
           <Badge variant="outline" className="border-amber-500/40 bg-amber-500/10 text-amber-300 text-xs font-semibold px-3 py-1">
-            Antecipação (10 dias): 10%
+            Antecipação (7 dias): 10%
           </Badge>
         </div>
       </div>
@@ -719,6 +719,7 @@ function WithdrawalForm({
   const [amount, setAmount] = useState("");
   const [pixKey, setPixKey] = useState("");
   const [pixKeyType, setPixKeyType] = useState("cpf");
+  const [anticipate, setAnticipate] = useState(false);
 
   const submit = useMutation({
     mutationFn: async () => {
@@ -732,12 +733,17 @@ function WithdrawalForm({
           amountCents: cents,
           pixKey: pixKey.trim(),
           pixKeyType: pixKeyType as "cpf" | "cnpj" | "email" | "phone" | "random",
+          anticipate,
         },
       });
       if (!result.ok) throw new Error(result.message);
     },
     onSuccess: () => {
-      toast.success("Saque solicitado — aguardando aprovação");
+      toast.success(
+        anticipate
+          ? "Saque antecipado (7 dias) solicitado — aguardando repasse"
+          : "Saque padrão solicitado — aguardando repasse",
+      );
       setAmount("");
       setPixKey("");
       onDone();
@@ -746,20 +752,21 @@ function WithdrawalForm({
   });
 
   const cents = amount ? toCents(amount) : 0;
+  const appliedFeeCents = anticipate ? Math.round(cents * 0.1) : feeCents;
 
   return (
     <div className="panel p-5">
-      <p className="text-sm font-medium">Solicitar saque</p>
+      <p className="text-sm font-medium">Solicitar saque sob demanda</p>
       <div className="mt-2 rounded-xl border border-cyan-500/25 bg-cyan-500/5 px-3.5 py-2.5 text-xs text-zinc-200 flex flex-wrap items-center justify-between gap-2">
         <span>
-          <strong className="text-cyan-300">Taxas da Plataforma:</strong> 10% na venda aprovada (PIX e Internacional) ·{" "}
-          <strong className="text-cyan-300">10% para antecipar o saque em 10 dias</strong>.
+          <strong className="text-cyan-300">Taxas CASH BOT:</strong> 9,9% na venda aprovada (PIX e Internacional Whop · mín. US$ 10) ·{" "}
+          <strong className="text-amber-300">Antecipação para 7 dias: 10%</strong> (metade da concorrência) · Saque padrão: 0% extra.
         </span>
         <span className="text-[11px] text-zinc-400">
-          Disponível: {formatBRL(available)} · Taxa de saque: {formatBRL(feeCents)} · Mínimo: {formatBRL(minCents)}
+          Disponível: {formatBRL(available)} · Mínimo: {formatBRL(minCents)}
         </span>
       </div>
-      <div className="mt-4 grid gap-4 sm:grid-cols-4">
+      <div className="mt-4 grid gap-4 sm:grid-cols-5">
         <div className="space-y-2">
           <Label htmlFor="wd-amount">Valor (R$)</Label>
           <Input
@@ -770,6 +777,18 @@ function WithdrawalForm({
             onChange={(e) => setAmount(e.target.value)}
             placeholder="100,00"
           />
+        </div>
+        <div className="space-y-2">
+          <Label>Modalidade</Label>
+          <Select value={anticipate ? "7d" : "standard"} onValueChange={(v) => setAnticipate(v === "7d")}>
+            <SelectTrigger>
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent>
+              <SelectItem value="standard">Padrão (0% extra)</SelectItem>
+              <SelectItem value="7d">Antecipar 7 dias (10%)</SelectItem>
+            </SelectContent>
+          </Select>
         </div>
         <div className="space-y-2">
           <Label>Tipo de chave</Label>
@@ -808,9 +827,14 @@ function WithdrawalForm({
       </div>
       {cents > 0 ? (
         <p className="mt-3 text-xs text-muted-foreground">
-          Você receberá {formatBRL(Math.max(cents - feeCents, 0))} após a taxa de saque.
+          {anticipate
+            ? `Antecipação 7 dias (10%): taxa de ${formatBRL(appliedFeeCents)} · Você receberá ${formatBRL(Math.max(cents - appliedFeeCents, 0))}.`
+            : `Saque padrão: você receberá ${formatBRL(Math.max(cents - appliedFeeCents, 0))} (taxa: ${formatBRL(appliedFeeCents)}).`}
         </p>
       ) : null}
+      <p className="mt-2 text-[11px] text-zinc-500">
+        * Regra de proteção: em caso de disputa/chargeback no cartão internacional, o valor da venda + taxa de disputa (US$ 15) é descontado do saldo.
+      </p>
     </div>
   );
 }

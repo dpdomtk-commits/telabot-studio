@@ -37,9 +37,10 @@ const withdrawalSchema = z.object({
   amountCents: z.number().int().min(100).max(100_000_000),
   pixKey: z.string().trim().min(4).max(140),
   pixKeyType: z.enum(["cpf", "cnpj", "email", "phone", "random"]),
+  anticipate: z.boolean().optional().default(false),
 });
 
-/** Solicita um saque: desconta a taxa, bloqueia o saldo e aguarda aprovação do administrador. */
+/** Solicita um saque: padrão (0% extra) ou antecipação para 7 dias (10%), bloqueia o saldo visual e aguarda repasse sob demanda. */
 export const requestWithdrawal = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: unknown) => withdrawalSchema.parse(data))
@@ -55,24 +56,33 @@ export const requestWithdrawal = createServerFn({ method: "POST" })
     if (profile?.is_blocked) return { ok: false, message: "Conta bloqueada para saques" };
 
     const ip = clientIp();
-    const { data: result, error } = await supabaseAdmin.rpc("request_withdrawal", {
+    const { data: result, error } = await (supabaseAdmin.rpc as any)("request_withdrawal", {
       _user_id: context.userId,
       _amount_cents: data.amountCents,
       _pix_key: data.pixKey,
       _pix_key_type: data.pixKeyType,
       ...(ip ? { _ip: ip } : {}),
+      _anticipate: Boolean(data.anticipate),
     });
     if (error) return { ok: false, message: error.message };
 
     const parsed = (result ?? {}) as { ok?: boolean; message?: string };
     if (parsed.ok === false) return { ok: false, message: parsed.message ?? "Não foi possível solicitar" };
 
-    await logActivity(context.userId, "financeiro", "saque solicitado", undefined, {
+    const modeLabel = data.anticipate ? "Antecipação 7 dias (10%)" : "Saque padrão (sem taxa extra)";
+    await logActivity(context.userId, "financeiro", `saque solicitado — ${modeLabel}`, undefined, {
       amount_cents: data.amountCents,
+      anticipate: Boolean(data.anticipate),
       ip,
     });
-    await notify(context.userId, "info", "Saque solicitado", "Sua solicitação está em análise.", "withdrawal");
-    return { ok: true, message: "Saque solicitado" };
+    await notify(
+      context.userId,
+      "info",
+      "Saque solicitado",
+      `Sua solicitação (${modeLabel}) está em análise para repasse sob demanda.`,
+      "withdrawal",
+    );
+    return { ok: true, message: `Saque solicitado (${modeLabel})` };
   });
 
 const resolveSchema = z.object({

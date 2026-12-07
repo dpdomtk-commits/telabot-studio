@@ -78,7 +78,7 @@ const features = [
   {
     icon: ShieldCheck,
     title: "Menor Taxa em PIX & Internacional",
-    desc: "Sem mensalidades fixas! PIX instantâneo e pagamentos internacionais com apenas 10% na venda e 10% para antecipar o saque em 10 dias.",
+    desc: "Sem mensalidades fixas! PIX instantâneo e pagamentos internacionais com apenas 9,9% na venda e 10% para antecipar o saque em 7 dias (metade da concorrência).",
   },
   {
     icon: Layers,
@@ -87,8 +87,8 @@ const features = [
   },
   {
     icon: Lock,
-    title: "100% no Seu Controle",
-    desc: "Integração direta com o seu gateway de pagamento. Seu dinheiro cai diretamente na sua conta.",
+    title: "Gestão Completa & Repasse Sob Demanda",
+    desc: "Infraestrutura oficial de PIX e pagamentos internacionais (USD, EUR e GBP) pronta para vender sem configurar nada — acompanhe seu saldo em tempo real e solicite saque sob demanda.",
   },
 ];
 
@@ -113,7 +113,7 @@ const steps = [
 const faqs = [
   {
     q: "Quanto custa usar o CASH BOT?",
-    a: "Você não paga mensalidade fixa nem taxa de adesão. Operamos com PIX e pagamentos internacionais com a menor taxa do mercado: apenas 10% por venda aprovada e 10% para antecipar o saque em 10 dias. Se não vender, não paga nada.",
+    a: "Você não paga mensalidade fixa nem taxa de adesão. Operamos com PIX e pagamentos internacionais com a menor taxa do mercado: apenas 9,9% por venda aprovada e apenas 10% para antecipar o saque em 7 dias (metade dos 20% cobrados pela concorrência). Se não vender, não paga nada.",
   },
   {
     q: "Como funciona a jornada bilíngue?",
@@ -282,7 +282,7 @@ export function CASHBOTLanding() {
               </div>
 
               <p className="text-xs text-blue-100 font-medium">
-                <strong className="text-white underline decoration-[#38BDF8] decoration-2">PIX e pagamentos internacionais com a menor taxa do mercado</strong>: apenas 10% na venda e 10% para antecipar o saque em 10 dias.
+                <strong className="text-white underline decoration-[#38BDF8] decoration-2">PIX e pagamentos internacionais com a menor taxa do mercado</strong>: apenas 9,9% na venda e 10% para antecipar o saque em 7 dias (metade da concorrência).
               </p>
             </div>
           </div>
@@ -396,7 +396,7 @@ export function CASHBOTLanding() {
               Feito para Alta Conversão e Margem Real
             </h2>
             <p className="text-zinc-300 text-base leading-relaxed">
-              Receba via PIX instantâneo e pagamentos internacionais (USD, EUR e GBP) com a menor taxa do mercado e sem mensalidade fixa. No <strong>CASH BOT</strong>, a taxa é de apenas <strong>10% na venda aprovada</strong> e <strong>10% para antecipar o saque em 10 dias</strong>.
+              Receba via PIX instantâneo e pagamentos internacionais (USD, EUR e GBP) com a menor taxa do mercado e sem mensalidade fixa. No <strong>CASH BOT</strong>, a taxa é de apenas <strong>9,9% na venda aprovada</strong> e apenas <strong>10% para antecipar o saque em 7 dias</strong> — metade da taxa de antecipação da concorrência.
             </p>
             <div className="space-y-2 pt-2">
               <div className="flex items-center gap-3 text-sm text-white">
@@ -405,11 +405,11 @@ export function CASHBOTLanding() {
               </div>
               <div className="flex items-center gap-3 text-sm text-white">
                 <CheckCircle2 className="size-5 text-[#38BDF8] shrink-0" />
-                <span>Apenas 10% na venda aprovada e 10% para antecipar o saque em 10 dias.</span>
+                <span>Apenas 9,9% na venda aprovada e 10% para antecipar o saque em 7 dias.</span>
               </div>
               <div className="flex items-center gap-3 text-sm text-white">
                 <CheckCircle2 className="size-5 text-[#38BDF8] shrink-0" />
-                <span>Bifurcação de idioma inteligente (Português/PIX ou Inglês/Moedas Globais).</span>
+                <span>Bifurcação de idioma inteligente (Português/PIX ou Inglês/Moedas Globais via Whop).</span>
               </div>
             </div>
           </div>
@@ -417,10 +417,10 @@ export function CASHBOTLanding() {
           <div className="lg:col-span-5 flex flex-col items-center justify-center p-8 rounded-2xl bg-black border border-white/15 text-center space-y-4">
             <span className="font-pixel text-xs text-zinc-400 uppercase">MENOR TAXA DO MERCADO</span>
             <div className="text-5xl sm:text-6xl font-black text-white">
-              10<span className="text-[#38BDF8]">%</span>
+              9,9<span className="text-[#38BDF8]">%</span>
             </div>
             <p className="text-xs text-zinc-400">
-              10% na venda aprovada (PIX e Internacional) · 10% para antecipar o saque em 10 dias.
+              9,9% na venda aprovada (PIX e Internacional) · 10% para antecipar o saque em 7 dias.
             </p>
             <Button
               asChild
