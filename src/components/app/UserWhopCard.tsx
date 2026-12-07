@@ -2,7 +2,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useServerFn } from "@tanstack/react-start";
 import { useState } from "react";
 import { toast } from "sonner";
-import { Copy, ExternalLink, Globe, Link2Off, RefreshCw, Save } from "lucide-react";
+import { Copy, Globe, Link2Off, RefreshCw, Save } from "lucide-react";
 import {
   disconnectMyWhop,
   getMyWhop,
@@ -92,13 +92,13 @@ export function UserWhopCard() {
           </div>
           <div>
             <p className="font-display text-lg font-semibold flex items-center gap-2 flex-wrap">
-              Whop Payments (whop.com)
+              Gateway Internacional Principal
               <span className="text-[10px] font-semibold px-2 py-0.5 rounded-full bg-orange-500/20 text-orange-300 border border-orange-500/40">
-                Gateway Internacional Principal (USD / EUR / GBP)
+                USD / EUR / GBP
               </span>
             </p>
             <p className="text-sm text-muted-foreground">
-              Receba pagamentos internacionais via Cartão, Apple Pay e Google Pay pela Whop. O PIX continua operando normalmente na gateway PIX atual.
+              Recebedora central de pagamentos internacionais via Cartão, Apple Pay e Google Pay. O PIX continua operando normalmente na gateway PIX atual.
             </p>
           </div>
         </div>
@@ -148,12 +148,12 @@ export function UserWhopCard() {
         </div>
         <div className="space-y-2">
           <Label htmlFor="whop-apikey">
-            Whop API Key <span className="text-xs text-muted-foreground font-mono">(apik_... / Company API Key)</span>
+            API Key Internacional <span className="text-xs text-muted-foreground font-mono">(Company API Key)</span>
           </Label>
           <Input
             id="whop-apikey"
             type="password"
-            placeholder={data.configured ? "Substituir API Key..." : "apik_..."}
+            placeholder={data.configured ? "Substituir API Key..." : "API Key..."}
             value={apiKey}
             onChange={(e) => setApiKey(e.target.value)}
           />
@@ -188,15 +188,7 @@ export function UserWhopCard() {
 
       <div className="rounded-xl border border-white/5 bg-black/40 p-4 space-y-2">
         <Label className="text-xs text-muted-foreground flex items-center justify-between gap-2">
-          <span>URL do Webhook Whop (para entrega automática no Telegram)</span>
-          <a
-            href="https://whop.com/dashboard/developer/"
-            target="_blank"
-            rel="noreferrer"
-            className="text-[11px] text-orange-400 hover:underline flex items-center gap-1"
-          >
-            Abrir Whop Developer <ExternalLink className="size-3" />
-          </a>
+          <span>URL do Webhook Internacional (entrega automática no Telegram)</span>
         </Label>
         <div className="flex gap-2">
           <Input readOnly value={data.webhookUrl} className="font-mono text-xs select-all bg-black/60" />
@@ -205,16 +197,15 @@ export function UserWhopCard() {
             variant="outline"
             onClick={() => {
               navigator.clipboard.writeText(data.webhookUrl);
-              toast.success("URL do Webhook Whop copiada!");
+              toast.success("URL do Webhook copiada!");
             }}
           >
             <Copy className="size-4" />
           </Button>
         </div>
         <p className="text-[11px] text-muted-foreground">
-          Na Whop (Developer → Webhooks), adicione esta URL e ative o evento{" "}
-          <code className="text-orange-400 font-mono">payment.succeeded</code> (e opcionalmente{" "}
-          <code className="text-orange-400 font-mono">membership.went_valid</code>) para liberação instantânea no Telegram.
+          Eventos ativos: <code className="text-orange-400 font-mono">payment.succeeded</code> e{" "}
+          <code className="text-orange-400 font-mono">membership.activated</code> para liberação instantânea no Telegram.
         </p>
       </div>
 
@@ -225,7 +216,7 @@ export function UserWhopCard() {
           className="bg-orange-600 hover:bg-orange-500 text-white"
         >
           <Save className="mr-2 size-4" />
-          {saveMutation.isPending ? "Validando na Whop..." : "Salvar e conectar Whop"}
+          {saveMutation.isPending ? "Validando conexão..." : "Salvar e conectar"}
         </Button>
 
         {data.configured && (

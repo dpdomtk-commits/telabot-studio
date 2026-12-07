@@ -185,7 +185,7 @@ function FinancePage() {
           </span>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-bold text-white text-sm">Gateway Nativa CASH BOT — PIX & Whop Internacional</h3>
+              <h3 className="font-bold text-white text-sm">Gateway Nativa CASH BOT — PIX & Pagamentos Internacionais</h3>
               <Badge className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px]">
                 Ativa e Conectada
               </Badge>
@@ -759,7 +759,7 @@ function WithdrawalForm({
       <p className="text-sm font-medium">Solicitar saque sob demanda</p>
       <div className="mt-2 rounded-xl border border-cyan-500/25 bg-cyan-500/5 px-3.5 py-2.5 text-xs text-zinc-200 flex flex-wrap items-center justify-between gap-2">
         <span>
-          <strong className="text-cyan-300">Taxas CASH BOT:</strong> 9,9% na venda aprovada (PIX e Internacional Whop · mín. US$ 10) ·{" "}
+          <strong className="text-cyan-300">Taxas CASH BOT:</strong> 9,9% na venda aprovada (PIX e Internacional) ·{" "}
           <strong className="text-amber-300">Antecipação para 7 dias: 10%</strong> (metade da concorrência) · Saque padrão: 0% extra.
         </span>
         <span className="text-[11px] text-zinc-400">
@@ -832,9 +832,6 @@ function WithdrawalForm({
             : `Saque padrão: você receberá ${formatBRL(Math.max(cents - appliedFeeCents, 0))} (taxa: ${formatBRL(appliedFeeCents)}).`}
         </p>
       ) : null}
-      <p className="mt-2 text-[11px] text-zinc-500">
-        * Regra de proteção: em caso de disputa/chargeback no cartão internacional, o valor da venda + taxa de disputa (US$ 15) é descontado do saldo.
-      </p>
     </div>
   );
 }

@@ -409,7 +409,7 @@ export function CASHBOTLanding() {
               </div>
               <div className="flex items-center gap-3 text-sm text-white">
                 <CheckCircle2 className="size-5 text-[#38BDF8] shrink-0" />
-                <span>Bifurcação de idioma inteligente (Português/PIX ou Inglês/Moedas Globais via Whop).</span>
+                <span>Bifurcação de idioma inteligente (Português/PIX ou Inglês/Moedas Globais).</span>
               </div>
             </div>
           </div>

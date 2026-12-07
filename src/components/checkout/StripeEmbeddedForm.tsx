@@ -38,7 +38,7 @@ export function StripeEmbeddedForm({
   provider?: string;
   customPublishableKey?: string;
 }) {
-  const providerLabel = provider === "stripe" ? "Stripe" : "Whop";
+  const providerLabel = "CASH BOT Pay";
   const [isSuccess, setIsSuccess] = useState(false);
   const [redirectError, setRedirectError] = useState<string | null>(null);
   const [isCancelled, setIsCancelled] = useState(false);

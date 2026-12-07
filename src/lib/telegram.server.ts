@@ -1539,13 +1539,11 @@ export async function handleInternationalPlanPurchase(params: {
     console.warn("[intl-payment-insert-catch]", err);
   }
 
-  const providerLabel = activeProvider === "whop" ? "Whop" : "Stripe";
-
   // Log de atividades imediato no feed do painel
   await logActivity(
     params.userId,
     "pagamento",
-    `Pedido Internacional (${params.currency}) gerado por ${leadName} - ${plan.name} (${conv.formatted}) via ${providerLabel}`,
+    `Pedido Internacional (${params.currency}) gerado por ${leadName} - ${plan.name} (${conv.formatted})`,
     orderId,
     {
       lead_name: leadName,
@@ -1562,7 +1560,7 @@ export async function handleInternationalPlanPurchase(params: {
     params.userId,
     "info",
     `🛒 Pedido Internacional Gerado (${params.currency})`,
-    `Pedido de ${conv.formatted} gerado por ${leadName} (${plan.name}) via ${providerLabel}.`,
+    `Pedido de ${conv.formatted} gerado por ${leadName} (${plan.name}).`,
     "payment",
     orderId
   ).catch(() => undefined);
@@ -1688,23 +1686,22 @@ export async function handleInternationalPlanPurchase(params: {
     }
   }
 
-  const finalProviderName = activeProvider === "whop" ? "Whop" : "Stripe";
   const lines = [
     `⭐ <b>${plan.name.toUpperCase()}</b>`,
     "",
     `• Duration: <b>${plan.duration || "Lifetime Access"}</b>`,
     `• Amount: <b>${conv.formatted}</b>`,
     "",
-    `🔒 <b>Secure International Checkout (${finalProviderName})</b>`,
+    "🔒 <b>Secure International Checkout</b>",
     "",
-    `Click the link below to pay with Credit Card, Apple Pay or Google Pay via ${finalProviderName}:`,
+    "Click the link below to pay securely with Credit Card, Apple Pay or Google Pay:",
   ];
 
   const support = cfg.bots?.supportUsername ? cfg.bots.supportUsername.replace("@", "") : "";
   const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
 
   inline_keyboard.push([
-    { text: `💳 Pay ${conv.formatted} (${finalProviderName}) ↗`, url: checkoutUrl },
+    { text: `💳 Pay ${conv.formatted} Now ↗`, url: checkoutUrl },
   ]);
 
   if (support) {

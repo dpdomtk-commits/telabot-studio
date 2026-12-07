@@ -4,8 +4,8 @@ import { StripeEmbeddedForm } from "@/components/checkout/StripeEmbeddedForm";
 export const Route = createFileRoute("/checkout")({
   head: () => ({
     meta: [
-      { title: "Checkout Seguro Internacional — Whop | CASH BOT" },
-      { name: "description", content: "Finalize seu pagamento internacional com cartão, Apple Pay ou Google Pay via Whop." },
+      { title: "Checkout Seguro Internacional | CASH BOT" },
+      { name: "description", content: "Finalize seu pagamento internacional com cartão, Apple Pay ou Google Pay com total segurança." },
     ],
   }),
   component: CheckoutPage,
@@ -30,7 +30,6 @@ function CheckoutPage() {
   const provider = (searchParams.get("provider") || "whop").toLowerCase();
   const mode = (searchParams.get("mode") as "payment" | "subscription") || "payment";
   const customPublishableKey = searchParams.get("pk") || undefined;
-  const providerBadge = provider === "stripe" ? "STRIPE" : "WHOP";
 
   return (
     <div className="min-h-screen bg-[#050508] text-white flex flex-col justify-center items-center p-4">
@@ -38,8 +37,8 @@ function CheckoutPage() {
         <h1 className="text-2xl font-black tracking-tight text-white flex items-center justify-center gap-2.5">
           <img src="/cashbot-emblem.png?v=5" alt="CASH BOT" className="size-9 rounded-full object-cover" />
           <span>CASH BOT</span>
-          <span className="text-xs px-2 py-0.5 rounded-full bg-orange-950 text-orange-400 border border-orange-800">
-            {providerBadge}
+          <span className="text-xs px-2 py-0.5 rounded-full bg-cyan-950 text-cyan-400 border border-cyan-800">
+            PAY
           </span>
         </h1>
         <p className="text-xs text-zinc-400 mt-1">
@@ -65,7 +64,7 @@ function CheckoutPage() {
       />
 
       <div className="mt-6 text-center text-xs text-zinc-600">
-        Ambiente seguro com certificação PCI-DSS fornecido via {provider === "stripe" ? "Stripe" : "Whop"}.
+        Ambiente seguro com certificação PCI-DSS — CASH BOT Pay.
       </div>
     </div>
   );

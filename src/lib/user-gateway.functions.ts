@@ -771,7 +771,7 @@ export const disconnectMyWhop = createServerFn({ method: "POST" })
       .eq("user_id", context.userId)
       .eq("name", "Whop");
 
-    return { ok: true, message: "Whop desconectada com sucesso" };
+    return { ok: true, message: "Gateway internacional desconectada com sucesso" };
   });
 
 
