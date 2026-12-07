@@ -1,7 +1,9 @@
 import { useRef, useState } from "react";
-import { Plus, Trash2, Video, Image as ImageIcon, Music, Sparkles, Loader2 } from "lucide-react";
+import { Plus, Trash2, Video, Image as ImageIcon, Music, Sparkles, Loader2, ChevronLeft, ChevronRight, Columns3 } from "lucide-react";
 import { toast } from "sonner";
 import { uploadMedia, kindFromFile } from "@/lib/media";
+
+export type MediaDisplayMode = "separated" | "grouped" | "showcase";
 
 export type FlowMediaItem = {
   id: string;
@@ -17,8 +19,8 @@ interface FlowMediaUploaderProps {
   media: FlowMediaItem[];
   onChange: (items: FlowMediaItem[]) => void;
   maxItems?: number;
-  mode?: "separated" | "grouped";
-  onModeChange?: (mode: "separated" | "grouped") => void;
+  mode?: MediaDisplayMode;
+  onModeChange?: (mode: MediaDisplayMode) => void;
 }
 
 type PendingUpload = {
@@ -36,17 +38,19 @@ export function FlowMediaUploader({
   onModeChange,
 }: FlowMediaUploaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const carouselRef = useRef<HTMLDivElement>(null);
   const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
   const mediaRef = useRef(media);
   mediaRef.current = media;
+  const effectiveMaxItems = mode === "showcase" ? Math.max(maxItems, 10) : maxItems;
 
   async function handleFileSelect(event: React.ChangeEvent<HTMLInputElement>) {
     const fileList = event.target.files;
     if (!fileList || fileList.length === 0) return;
 
-    const availableSlots = maxItems - (mediaRef.current.length + pendingUploads.length);
+    const availableSlots = effectiveMaxItems - (mediaRef.current.length + pendingUploads.length);
     if (availableSlots <= 0) {
-      toast.error(`Limite máximo de ${maxItems} mídias atingido`);
+      toast.error(`Limite máximo de ${effectiveMaxItems} mídias atingido`);
       if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
@@ -141,15 +145,23 @@ export function FlowMediaUploader({
   }
 
   const totalCount = media.length + pendingUploads.length;
+  const isShowcase = mode === "showcase";
+
+  function scrollShowcase(dir: -1 | 1) {
+    if (!carouselRef.current) return;
+    carouselRef.current.scrollBy({ left: dir * 280, behavior: "smooth" });
+  }
 
   return (
     <div className="space-y-3">
-      <div className="flex items-center justify-between">
+      <div className="flex flex-wrap items-center justify-between gap-2">
         <div className="flex items-center gap-2">
           <label className="text-sm font-medium text-foreground flex items-center gap-1.5">
             <ImageIcon className="size-4 text-primary" /> Mídias
           </label>
-          <span className="text-xs text-muted-foreground">Adicione até {maxItems} mídias</span>
+          <span className="text-xs text-muted-foreground">
+            Adicione até {effectiveMaxItems} mídias
+          </span>
         </div>
 
         {onModeChange && (
@@ -177,9 +189,49 @@ export function FlowMediaUploader({
             >
               Agrupadas
             </button>
+            <button
+              type="button"
+              onClick={() => onModeChange("showcase")}
+              className={`inline-flex items-center gap-1 rounded px-2 py-0.5 transition ${
+                mode === "showcase"
+                  ? "bg-cyan-500/20 text-cyan-300 font-semibold border border-cyan-500/35"
+                  : "text-muted-foreground hover:text-foreground"
+              }`}
+            >
+              <Columns3 className="size-3" />
+              Vitrine
+            </button>
           </div>
         )}
       </div>
+
+      {isShowcase && (
+        <div className="flex items-center justify-between gap-2 rounded-lg border border-cyan-500/25 bg-cyan-950/20 px-3 py-2 text-[11px] text-cyan-200">
+          <span>
+            ✨ <strong>Modo Vitrine:</strong> as mídias ficam lado a lado em carrossel interativo (<strong>◀️ / ▶️</strong>) no Telegram para passar para o lado.
+          </span>
+          {totalCount > 1 && (
+            <div className="flex items-center gap-1 shrink-0">
+              <button
+                type="button"
+                onClick={() => scrollShowcase(-1)}
+                className="rounded-md border border-cyan-500/30 bg-black/50 p-1 text-cyan-300 hover:bg-cyan-500/20"
+                title="Rolar para a esquerda"
+              >
+                <ChevronLeft className="size-3.5" />
+              </button>
+              <button
+                type="button"
+                onClick={() => scrollShowcase(1)}
+                className="rounded-md border border-cyan-500/30 bg-black/50 p-1 text-cyan-300 hover:bg-cyan-500/20"
+                title="Rolar para a direita"
+              >
+                <ChevronRight className="size-3.5" />
+              </button>
+            </div>
+          )}
+        </div>
+      )}
 
       {media.some((m) => m.url?.startsWith("blob:") || m.fileId?.startsWith("local_")) && (
         <div className="rounded-lg bg-amber-500/10 border border-amber-500/30 p-2 text-xs text-amber-300">
@@ -187,13 +239,27 @@ export function FlowMediaUploader({
         </div>
       )}
 
-      <div className="flex flex-wrap gap-3">
-        {media.map((item) => (
+      <div
+        ref={carouselRef}
+        className={
+          isShowcase
+            ? "flex flex-nowrap gap-3 overflow-x-auto pb-2 snap-x snap-mandatory scroll-smooth"
+            : "flex flex-wrap gap-3"
+        }
+      >
+        {media.map((item, idx) => (
           <div
             key={item.id}
-            className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-border/80 bg-surface/50 p-1 w-32 h-44 transition hover:border-primary/50 shadow-sm"
+            className={`group relative flex flex-col justify-between overflow-hidden rounded-xl border border-border/80 bg-surface/50 p-1 w-32 h-44 transition hover:border-primary/50 shadow-sm ${
+              isShowcase ? "shrink-0 snap-start border-cyan-500/30" : ""
+            }`}
           >
             <div className="relative w-full h-32 rounded-lg overflow-hidden bg-black/40 flex items-center justify-center">
+              {isShowcase && (
+                <span className="absolute left-1.5 top-1.5 z-10 rounded bg-black/75 px-1.5 py-0.5 text-[10px] font-bold text-cyan-300">
+                  {idx + 1}/{totalCount}
+                </span>
+              )}
               {item.kind === "video" ? (
                 <div className="relative w-full h-full flex items-center justify-center bg-black/60">
                   {item.url ? (
@@ -252,7 +318,9 @@ export function FlowMediaUploader({
         {pendingUploads.map((p) => (
           <div
             key={p.tempId}
-            className="relative flex flex-col justify-between overflow-hidden rounded-xl border border-blue-500/40 bg-surface/50 p-1 w-32 h-44 shadow-sm"
+            className={`relative flex flex-col justify-between overflow-hidden rounded-xl border border-blue-500/40 bg-surface/50 p-1 w-32 h-44 shadow-sm ${
+              isShowcase ? "shrink-0 snap-start" : ""
+            }`}
           >
             <div className="relative w-full h-32 rounded-lg overflow-hidden bg-black/60 flex items-center justify-center">
               {p.kind === "image" ? (
@@ -271,17 +339,19 @@ export function FlowMediaUploader({
           </div>
         ))}
 
-        {totalCount < maxItems && (
+        {totalCount < effectiveMaxItems && (
           <button
             type="button"
             onClick={() => fileInputRef.current?.click()}
-            className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border/80 bg-surface/30 w-32 h-44 text-muted-foreground transition hover:border-primary/60 hover:text-primary hover:bg-primary/5 cursor-pointer"
+            className={`flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border/80 bg-surface/30 w-32 h-44 text-muted-foreground transition hover:border-primary/60 hover:text-primary hover:bg-primary/5 cursor-pointer ${
+              isShowcase ? "shrink-0 snap-start" : ""
+            }`}
           >
             <div className="rounded-full bg-surface-hover p-2 mb-2 border border-border">
               <Plus className="size-5" />
             </div>
             <span className="text-xs font-medium text-foreground">Adicionar mídia</span>
-            <span className="text-[10px] text-muted-foreground">({totalCount}/{maxItems})</span>
+            <span className="text-[10px] text-muted-foreground">({totalCount}/{effectiveMaxItems})</span>
           </button>
         )}
       </div>

@@ -4,8 +4,11 @@ import {
   sendMessage,
   sendPhoto,
   sendVideo,
+  sendWelcomeMedia,
   sendPixPaymentMessages,
   getLeadPreferences,
+  buildVitrineRow,
+  type VitrineScope,
 } from "@/lib/telegram.server";
 import { normalizeAdvancedConfig, type SequenceStep } from "@/lib/flow-advanced";
 
@@ -549,13 +552,74 @@ export async function processScheduledDownsells(): Promise<{
 
         const markup = inline_keyboard.length ? { inline_keyboard } : undefined;
 
-        // 5. Envia com mídia (se houver) — argumentos POSICIONAIS corretos (caption, replyMarkup)
-        const mediaItem = Array.isArray(seq.media)
-          ? seq.media.find((m) => Boolean(m?.fileId || m?.url))
-          : undefined;
+        // 5. Envia com mídia respeitando Separadas / Agrupadas / Vitrine
+        const validMedia = (Array.isArray(seq.media) ? seq.media : []).filter((m) =>
+          Boolean(m?.fileId || m?.url),
+        );
 
         let sendResult: { ok: boolean; error?: string } = { ok: false };
-        if (mediaItem) {
+        if (validMedia.length > 1 && seq.mediaMode === "showcase") {
+          const first = validMedia[0]!;
+          const mediaRef =
+            (first.fileId && !first.fileId.startsWith("local_") ? first.fileId : "") ||
+            first.url ||
+            "";
+          let vitrineScope: VitrineScope = isUpsell ? "u" : item.trigger_type === "pix" ? "dp" : "ds";
+          let seqIdx = 0;
+          if (item.flow_id) {
+            const { data: dbFlow } = await supabaseAdmin
+              .from("flows")
+              .select("simple_config")
+              .eq("id", item.flow_id)
+              .maybeSingle();
+            if (dbFlow?.simple_config) {
+              const flowCfg = normalizeAdvancedConfig(dbFlow.simple_config as any);
+              const targetArr =
+                vitrineScope === "u"
+                  ? flowCfg.upsell?.sequences ?? []
+                  : vitrineScope === "dp"
+                  ? flowCfg.downsell?.pixSequences ?? []
+                  : flowCfg.downsell?.startSequences ?? [];
+              const foundIdx = targetArr.findIndex((s) => s.id === seq.id);
+              if (foundIdx >= 0) seqIdx = foundIdx;
+            }
+          }
+          const vitrineRow = buildVitrineRow(vitrineScope, seqIdx, 0, validMedia.length);
+          const vitrineMarkup = { inline_keyboard: [vitrineRow, ...inline_keyboard] };
+          const canCaption = copyText.length <= 1024;
+          if (mediaRef) {
+            sendResult =
+              first.kind === "video"
+                ? await sendVideo(
+                    bot.token,
+                    item.chat_id,
+                    mediaRef,
+                    canCaption ? copyText : undefined,
+                    canCaption ? vitrineMarkup : { inline_keyboard: [vitrineRow] },
+                  )
+                : await sendPhoto(
+                    bot.token,
+                    item.chat_id,
+                    mediaRef,
+                    canCaption ? copyText : undefined,
+                    canCaption ? vitrineMarkup : { inline_keyboard: [vitrineRow] },
+                  );
+            if (!sendResult.ok || !canCaption) {
+              sendResult = await sendMessage(bot.token, item.chat_id, copyText, markup);
+            }
+          } else {
+            sendResult = await sendMessage(bot.token, item.chat_id, copyText, markup);
+          }
+        } else if (validMedia.length > 1) {
+          await sendWelcomeMedia(
+            bot.token,
+            item.chat_id,
+            validMedia,
+            seq.mediaMode === "grouped" ? "grouped" : "separated",
+          ).catch(() => undefined);
+          sendResult = await sendMessage(bot.token, item.chat_id, copyText, markup);
+        } else if (validMedia.length === 1) {
+          const mediaItem = validMedia[0]!;
           const mediaRef =
             (mediaItem.fileId && !mediaItem.fileId.startsWith("local_") ? mediaItem.fileId : "") ||
             mediaItem.url ||

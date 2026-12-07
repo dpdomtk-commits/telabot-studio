@@ -68,7 +68,12 @@ type TelegramUpdate = {
   callback_query?: {
     id?: string;
     data?: string;
-    message?: { chat?: { id?: number }; message_id?: number };
+    message?: {
+      chat?: { id?: number };
+      message_id?: number;
+      caption?: string;
+      reply_markup?: { inline_keyboard?: Array<Array<Record<string, unknown>>> };
+    };
     from?: { id?: number; username?: string; first_name?: string };
   };
 };
@@ -380,6 +385,8 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
             handleInternationalPlanPurchase,
             handlePixPlanPurchase,
             maybeSendOrderBumpBeforeCharge,
+            handleVitrineNavigation,
+            buildVitrineRow,
             handleSettingsMenu,
             getLeadPreferences,
             runFlowForLead,
@@ -529,6 +536,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
             data === "curr:EUR" ||
             data === "curr:GBP" ||
             data.startsWith("nav:") ||
+            data.startsWith("vitrine:") ||
             data.startsWith("copy_pix:");
 
           let leadId = leadCache.get(leadKey)?.id ?? null;
@@ -549,6 +557,30 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
 
           if (data) {
             logCallbackChatActionBg(supabaseAdmin, bot, leadId, fromUser, data);
+          }
+
+          // Navegação lateral da Vitrine (◀️ / ▶️) in-place via editMessageMedia
+          if (data === "vitrine:noop") {
+            return Response.json({ ok: true });
+          }
+          if (data.startsWith("vitrine:")) {
+            const parts = data.split(":");
+            const scope = (parts[1] || "w") as "w" | "u" | "ds" | "dp";
+            const seqIdx = Number.parseInt(parts[2] || "0", 10) || 0;
+            const targetIdx = Number.parseInt(parts[3] || "0", 10) || 0;
+            await handleVitrineNavigation({
+              userId: bot.user_id,
+              botId: bot.id,
+              token: bot.token,
+              chatId,
+              messageId: cbMessageId,
+              scope,
+              seqIdx,
+              targetIdx,
+              currentCaption: cb?.message?.caption,
+              existingKeyboard: cb?.message?.reply_markup?.inline_keyboard,
+            });
+            return Response.json({ ok: true });
           }
 
           // Botão fallback de cópia do Código PIX enviado isoladamente
@@ -740,8 +772,17 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
           }
 
           if (data === "nav:curr") {
+            const { cfg } = await getCachedBotConfig(bot.id);
+            const welcomeMediaCount = (Array.isArray(cfg.welcome?.media) ? cfg.welcome.media : []).filter(
+              (m: any) => Boolean(m?.fileId || m?.url),
+            ).length;
+            const vitrineRows =
+              cfg.welcome?.mediaMode === "showcase" && welcomeMediaCount > 1
+                ? [buildVitrineRow("w", 0, 0, welcomeMediaCount)]
+                : [];
             const currencyMarkup = {
               inline_keyboard: [
+                ...vitrineRows,
                 [
                   { text: "💵 USD ($)", callback_data: "curr:USD" },
                   { text: "💶 EUR (€)", callback_data: "curr:EUR" },
@@ -749,7 +790,6 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
                 ],
               ],
             };
-            const { cfg } = await getCachedBotConfig(bot.id);
             const enWelcome = cfg.welcome?.messageEn?.trim() || "";
             const currencyPrompt = "Choose a currency to make the payment:";
             const textEn = enWelcome ? `${enWelcome}\n\n${currencyPrompt}` : currencyPrompt;

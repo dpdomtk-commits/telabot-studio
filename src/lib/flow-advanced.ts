@@ -8,6 +8,8 @@ export type FlowMedia = {
   isDynamic?: boolean;
 };
 
+export type MediaDisplayMode = "separated" | "grouped" | "showcase";
+
 export type SequenceStep = {
   id: string;
   title: string;
@@ -17,7 +19,7 @@ export type SequenceStep = {
   delayUnit: "seconds" | "minutes" | "hours" | "days";
   targetBots: string[]; // bot IDs ou 'all'
   media: FlowMedia[];
-  mediaMode: "separated" | "grouped";
+  mediaMode: MediaDisplayMode;
   message: string;
   discountType: "percent" | "fixed" | "none";
   discountValue: number;
@@ -63,7 +65,7 @@ export type AdvancedFlowConfig = {
     messageEn: string;
     ctaEn: string;
     media: FlowMedia[];
-    mediaMode: "separated" | "grouped";
+    mediaMode: MediaDisplayMode;
     hasSecondaryMessage: boolean;
     secondaryMessage: string;
     hasCtaButton: boolean;

@@ -246,6 +246,78 @@ export function editMessageReplyMarkup(
   });
 }
 
+export type VitrineScope = "w" | "u" | "ds" | "dp";
+
+export function buildVitrineRow(
+  scope: VitrineScope,
+  seqIdx: number,
+  index: number,
+  total: number,
+): Array<{ text: string; callback_data: string }> {
+  const safeTotal = Math.max(1, total);
+  const safeIdx = ((index % safeTotal) + safeTotal) % safeTotal;
+  const prevIdx = (safeIdx - 1 + safeTotal) % safeTotal;
+  const nextIdx = (safeIdx + 1) % safeTotal;
+  return [
+    { text: "◀️", callback_data: `vitrine:${scope}:${seqIdx}:${prevIdx}` },
+    { text: `${safeIdx + 1} / ${safeTotal}`, callback_data: "vitrine:noop" },
+    { text: "▶️", callback_data: `vitrine:${scope}:${seqIdx}:${nextIdx}` },
+  ];
+}
+
+function getValidWelcomeMedia(cfg: any): any[] {
+  const rawWelcomeMedia = [
+    ...(Array.isArray(cfg?.welcome?.media) ? cfg.welcome.media : []),
+    ...(Array.isArray((cfg?.gate as any)?.media) ? (cfg.gate as any).media : []),
+  ];
+  const seen = new Set<string>();
+  return rawWelcomeMedia.filter((m: any) => {
+    const key = String(m?.id || m?.fileId || m?.url || "");
+    if (!m || !(m.fileId || m.url) || !key || seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
+}
+
+export async function editMessageMedia(
+  token: string,
+  chatId: number,
+  messageId: number,
+  kind: "photo" | "video",
+  urlOrFileId: string,
+  caption?: string,
+  replyMarkup?: unknown,
+): Promise<TelegramSendResult> {
+  const cachedFileId = telegramFileIdCache.get(urlOrFileId) || urlOrFileId;
+  let result = await callTelegram(token, "editMessageMedia", {
+    chat_id: chatId,
+    message_id: messageId,
+    media: {
+      type: kind,
+      media: cachedFileId,
+      ...(caption ? { caption, parse_mode: "HTML" } : {}),
+    },
+    ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+  });
+
+  if (!result.ok && caption) {
+    result = await callTelegram(token, "editMessageMedia", {
+      chat_id: chatId,
+      message_id: messageId,
+      media: {
+        type: kind,
+        media: cachedFileId,
+        caption,
+      },
+      ...(replyMarkup ? { reply_markup: replyMarkup } : {}),
+    });
+  }
+
+  const fileId = result.ok ? extractTelegramMediaFileId(result.result, kind) : undefined;
+  if (fileId) telegramFileIdCache.set(urlOrFileId, fileId);
+  return result;
+}
+
 function resolveMediaTarget(m: { fileId?: string; url?: string }): string {
   if (m.fileId && !m.fileId.startsWith("data:") && !m.fileId.startsWith("local_")) {
     return m.fileId;
@@ -833,12 +905,11 @@ export async function sendWelcomeMedia(
   token: string,
   chatId: number,
   welcomeMedia: Array<{ fileId?: string; url?: string; kind?: "image" | "video" | "audio"; caption?: string }>,
-  mediaMode: "separated" | "grouped" = "separated"
+  mediaMode: "separated" | "grouped" | "showcase" = "separated"
 ) {
   if (!welcomeMedia || welcomeMedia.length === 0) return;
 
-  // Vitrine Carrossel automática quando houver mais de 2 mídias (3 a 10 fotos/vídeos), ou se agrupadas manualmente
-  const shouldGroup = welcomeMedia.length > 2 || (mediaMode === "grouped" && welcomeMedia.length > 1);
+  const shouldGroup = mediaMode === "grouped" && welcomeMedia.length > 1;
 
   if (shouldGroup) {
     const mediaList = welcomeMedia
@@ -1031,40 +1102,133 @@ export async function handleTelegramStart(params: {
     }
   }
 
-  // Se houver mais de 2 mídias (de 3 a 10 fotos/vídeos): Vitrine Carrossel (sendMediaGroup)
-  // O lead arrasta para o lado no Telegram para navegar entre as fotos da vitrine
-  if (mediaList.length > 2) {
-    const showcaseList = mediaList
-      .slice(0, 10)
-      .map((m: any) => {
-        const target = resolveMediaTarget(m);
-        if (target) usedTargets.push({ item: m, target });
-        return {
-          type: (m.kind === "video" || m.type === "video" ? "video" : "photo") as "photo" | "video",
-          url: target,
-          caption: m.caption || "",
-        };
-      })
-      .filter((m) => Boolean(m.url));
+  const mediaMode = cfg.welcome?.mediaMode || "separated";
 
-    if (showcaseList.length > 0) {
-      await sendMediaGroup(params.token, params.chatId, showcaseList).catch((err) => {
-        console.error("Erro ao enviar vitrine de boas-vindas:", err);
-      });
+  // MODO VITRINE (Carrossel Interativo lado a lado com ◀️ 1/N ▶️ via editMessageMedia)
+  if (mediaMode === "showcase" && mediaList.length > 1) {
+    const first = mediaList[0];
+    const isVideo = first.kind === "video" || first.type === "video";
+    const primaryTarget = resolveMediaTarget(first);
+    const candidateTargets = [
+      primaryTarget,
+      typeof first.url === "string" && first.url && first.url !== primaryTarget && !first.url.startsWith("local_")
+        ? first.url
+        : "",
+    ].filter(Boolean);
+
+    const vitrineRow = buildVitrineRow("w", 0, 0, mediaList.length);
+    const vitrineWithLangMarkup = {
+      inline_keyboard: [vitrineRow, ...languageMarkup.inline_keyboard],
+    };
+
+    if (candidateTargets.length > 0 && welcomeText.length <= 1024) {
+      for (const target of candidateTargets) {
+        const res = isVideo
+          ? await sendVideo(params.token, params.chatId, target, welcomeText, vitrineWithLangMarkup)
+          : await sendPhoto(params.token, params.chatId, target, welcomeText, vitrineWithLangMarkup);
+        if (res.ok) {
+          usedTargets.push({ item: first, target });
+          await persistUpgradedMediaFileIds(flow, cfg, usedTargets, webhookCtx);
+          return;
+        }
+      }
     }
-  } else if (mediaList.length === 2) {
-    // Até duas mídias: mantém exatamente como hoje
+
+    // Caso a legenda passe de 1024 caracteres, envia o carrossel Vitrine com ◀️/▶️ e a mensagem com idiomas logo abaixo
+    if (candidateTargets.length > 0) {
+      for (const target of candidateTargets) {
+        const res = isVideo
+          ? await sendVideo(params.token, params.chatId, target, first.caption || undefined, {
+              inline_keyboard: [vitrineRow],
+            })
+          : await sendPhoto(params.token, params.chatId, target, first.caption || undefined, {
+              inline_keyboard: [vitrineRow],
+            });
+        if (res.ok) {
+          usedTargets.push({ item: first, target });
+          break;
+        }
+      }
+    }
+    await sendMessage(params.token, params.chatId, welcomeText, languageMarkup);
+    if (usedTargets.length > 0) {
+      await persistUpgradedMediaFileIds(flow, cfg, usedTargets, webhookCtx);
+    }
+    return;
+  }
+
+  // MODO AGRUPADAS (Álbum em grade do Telegram) ou SEPARADAS (1 mensagem por mídia)
+  if (mediaList.length > 1) {
     for (const m of mediaList) {
       const target = resolveMediaTarget(m);
       if (target) usedTargets.push({ item: m, target });
     }
-    await sendWelcomeMedia(params.token, params.chatId, mediaList, cfg.welcome?.mediaMode);
+    await sendWelcomeMedia(params.token, params.chatId, mediaList, mediaMode);
   }
 
   await sendMessage(params.token, params.chatId, welcomeText, languageMarkup);
   if (usedTargets.length > 0) {
     await persistUpgradedMediaFileIds(flow, cfg, usedTargets, webhookCtx);
   }
+}
+
+/**
+ * Navegação lateral da Vitrine (◀️ / ▶️): troca a mídia IN-PLACE via editMessageMedia
+ * mantendo a legenda atual e todos os botões de ação abaixo intactos.
+ */
+export async function handleVitrineNavigation(params: {
+  userId: string;
+  botId: string;
+  token: string;
+  chatId: number;
+  messageId?: number | undefined;
+  scope: VitrineScope;
+  seqIdx: number;
+  targetIdx: number;
+  currentCaption?: string | undefined;
+  existingKeyboard?: Array<Array<Record<string, unknown>>> | undefined;
+}) {
+  if (!params.messageId) return;
+  const { cfg } = await getCachedBotConfig(params.botId, params.userId);
+
+  let mediaList: any[] = [];
+  if (params.scope === "w") {
+    mediaList = getValidWelcomeMedia(cfg);
+  } else if (params.scope === "u") {
+    const seq = (cfg.upsell?.sequences ?? [])[params.seqIdx];
+    mediaList = (Array.isArray(seq?.media) ? seq.media : []).filter((m: any) => Boolean(m?.fileId || m?.url));
+  } else if (params.scope === "ds") {
+    const seq = (cfg.downsell?.startSequences ?? [])[params.seqIdx];
+    mediaList = (Array.isArray(seq?.media) ? seq.media : []).filter((m: any) => Boolean(m?.fileId || m?.url));
+  } else if (params.scope === "dp") {
+    const seq = (cfg.downsell?.pixSequences ?? [])[params.seqIdx];
+    mediaList = (Array.isArray(seq?.media) ? seq.media : []).filter((m: any) => Boolean(m?.fileId || m?.url));
+  }
+
+  if (mediaList.length === 0) return;
+
+  const safeIdx = ((params.targetIdx % mediaList.length) + mediaList.length) % mediaList.length;
+  const targetMedia = mediaList[safeIdx];
+  const mediaRef = resolveMediaTarget(targetMedia);
+  if (!mediaRef) return;
+
+  const kind: "photo" | "video" =
+    targetMedia?.kind === "video" || targetMedia?.type === "video" ? "video" : "photo";
+
+  const vitrineRow = buildVitrineRow(params.scope, params.seqIdx, safeIdx, mediaList.length);
+  const preservedRows = (params.existingKeyboard ?? []).filter(
+    (row) => !row.some((btn) => typeof btn["callback_data"] === "string" && String(btn["callback_data"]).startsWith("vitrine:")),
+  );
+
+  await editMessageMedia(
+    params.token,
+    params.chatId,
+    params.messageId,
+    kind,
+    mediaRef,
+    params.currentCaption || undefined,
+    { inline_keyboard: [vitrineRow, ...preservedRows] },
+  );
 }
 
 export function buildBrlPlansPayload(cfg: any) {
@@ -1166,7 +1330,14 @@ export async function handleLanguageSelect(params: {
     ? `${enWelcome}\n\n${currencyPrompt}`
     : currencyPrompt;
 
-  const payload =
+  const welcomeMediaList = getValidWelcomeMedia(cfg);
+  const hasWelcomeMedia = welcomeMediaList.length > 0;
+  const isVitrineWelcome = cfg.welcome?.mediaMode === "showcase" && welcomeMediaList.length > 1;
+  const vitrineWelcomeRow = isVitrineWelcome
+    ? [buildVitrineRow("w", 0, 0, welcomeMediaList.length)]
+    : [];
+
+  const rawPayload =
     params.language === "pt"
       ? buildBrlPlansPayload(cfg)
       : {
@@ -1182,7 +1353,12 @@ export async function handleLanguageSelect(params: {
           },
         };
 
-  const hasWelcomeMedia = (cfg.welcome?.media ?? []).some((m: any) => Boolean(m?.fileId || m?.url));
+  const payload = {
+    text: rawPayload.text,
+    replyMarkup: {
+      inline_keyboard: [...vitrineWelcomeRow, ...rawPayload.replyMarkup.inline_keyboard],
+    },
+  };
 
   if (params.messageId && payload.text.length <= 1024) {
     if (hasWelcomeMedia) {
@@ -1275,8 +1451,13 @@ export async function handleCurrencySelect(params: {
     { text: "🌐 Change Currency", callback_data: "nav:curr" },
   ]);
 
-  // Substituição in-place mantendo a mídia intacta e removendo o prompt de moeda ao exibir os planos
-  const hasWelcomeMedia = (cfg.welcome?.media ?? []).some((m: any) => Boolean(m?.fileId || m?.url));
+  // Substituição in-place mantendo a mídia (e a Vitrine ◀️/▶️ se ativa) intacta
+  const welcomeMediaList = getValidWelcomeMedia(cfg);
+  const hasWelcomeMedia = welcomeMediaList.length > 0;
+  const isVitrineWelcome = cfg.welcome?.mediaMode === "showcase" && welcomeMediaList.length > 1;
+  const finalKeyboard = isVitrineWelcome
+    ? [buildVitrineRow("w", 0, 0, welcomeMediaList.length), ...inline_keyboard]
+    : inline_keyboard;
   const plansTextEn =
     cfg.welcome?.messageEn?.trim() ||
     `⭐ Choose your VIP plan (${params.currency}):`;
@@ -1289,7 +1470,7 @@ export async function handleCurrencySelect(params: {
           params.chatId,
           params.messageId,
           plansTextEn,
-          { inline_keyboard },
+          { inline_keyboard: finalKeyboard },
         );
         if (capRes.ok) return;
       }
@@ -1298,13 +1479,13 @@ export async function handleCurrencySelect(params: {
         params.chatId,
         params.messageId,
         plansTextEn,
-        { inline_keyboard },
+        { inline_keyboard: finalKeyboard },
       );
       if (txtRes.ok) return;
     }
 
     const editRes = await editMessageReplyMarkup(params.token, params.chatId, params.messageId, {
-      inline_keyboard,
+      inline_keyboard: finalKeyboard,
     });
     if (editRes.ok) return;
   }
@@ -2629,7 +2810,8 @@ async function dispatchConfiguredUpsells(
   const upsellCfg = sc?.["upsell"];
   if (!upsellCfg?.enabled || !Array.isArray(upsellCfg.sequences)) return;
 
-  for (const seq of upsellCfg.sequences) {
+  for (let seqIdx = 0; seqIdx < upsellCfg.sequences.length; seqIdx++) {
+    const seq = upsellCfg.sequences[seqIdx];
     if (!seq?.enabled) continue;
 
     // Se tem delay > 0 e temos contexto de agendamento, agenda na fila de upsell
@@ -2694,7 +2876,32 @@ async function dispatchConfiguredUpsells(
     const upsellText = seq.message?.trim() || "🔥 Oferta VIP exclusiva pós-compra liberada para você:";
     const seqMedia = (Array.isArray(seq.media) ? seq.media : []).filter((m: any) => Boolean(m?.fileId || m?.url));
 
-    if (seqMedia.length === 1) {
+    if (seqMedia.length > 1 && seq.mediaMode === "showcase") {
+      const first = seqMedia[0];
+      const target = resolveMediaTarget(first);
+      const vitrineRow = buildVitrineRow("u", seqIdx, 0, seqMedia.length);
+      const vitrineMarkup = { inline_keyboard: [vitrineRow, ...rows] };
+      if (target) {
+        const isVideo = first?.kind === "video" || first?.type === "video";
+        const canCaption = upsellText.length <= 1024;
+        const sent = isVideo
+          ? await sendVideo(
+              token,
+              chatId,
+              target,
+              canCaption ? upsellText : undefined,
+              canCaption ? vitrineMarkup : { inline_keyboard: [vitrineRow] },
+            ).catch(() => ({ ok: false }))
+          : await sendPhoto(
+              token,
+              chatId,
+              target,
+              canCaption ? upsellText : undefined,
+              canCaption ? vitrineMarkup : { inline_keyboard: [vitrineRow] },
+            ).catch(() => ({ ok: false }));
+        if (sent?.ok && canCaption) continue;
+      }
+    } else if (seqMedia.length === 1) {
       const m = seqMedia[0];
       const target = resolveMediaTarget(m);
       if (target) {
