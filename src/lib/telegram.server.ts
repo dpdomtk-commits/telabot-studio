@@ -838,57 +838,87 @@ export type LeadPreferences = {
   currency?: "BRL" | "USD" | "EUR" | "GBP";
   selectedPlanId?: string;
   country?: string;
+  chat_id?: number;
 };
 
 export const leadPrefsCache = new Map<string, LeadPreferences>();
 
-export async function getLeadPreferences(leadId: string): Promise<LeadPreferences> {
-  const cached = leadPrefsCache.get(leadId);
-  if (cached) return cached;
-  if (!isUuid(leadId)) return {};
-  try {
-    const { data } = await supabaseAdmin
-      .from("activity_logs")
-      .select("metadata")
-      .eq("entity", "lead_preference")
-      .eq("entity_id", leadId)
-      .order("created_at", { ascending: false })
-      .limit(1)
-      .maybeSingle();
+export async function getLeadPreferences(leadId: string, chatId?: number): Promise<LeadPreferences> {
+  const byLead = leadId ? leadPrefsCache.get(leadId) : undefined;
+  if (byLead?.language) return byLead;
+  const byChat = chatId ? leadPrefsCache.get(`chat:${chatId}`) : undefined;
+  if (byChat?.language) return byChat;
 
-    const result = (data?.metadata as LeadPreferences) ?? {};
-    leadPrefsCache.set(leadId, result);
-    return result;
+  try {
+    if (isUuid(leadId)) {
+      const { data } = await supabaseAdmin
+        .from("activity_logs")
+        .select("metadata")
+        .eq("entity", "lead_preference")
+        .eq("entity_id", leadId)
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (data?.metadata) {
+        const result = data.metadata as LeadPreferences;
+        leadPrefsCache.set(leadId, result);
+        if (chatId) leadPrefsCache.set(`chat:${chatId}`, result);
+        return result;
+      }
+    }
+
+    if (chatId) {
+      const { data: chatRow } = await supabaseAdmin
+        .from("activity_logs")
+        .select("metadata")
+        .eq("entity", "lead_preference")
+        .eq("metadata->>chat_id", String(chatId))
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+
+      if (chatRow?.metadata) {
+        const result = chatRow.metadata as LeadPreferences;
+        if (leadId) leadPrefsCache.set(leadId, result);
+        leadPrefsCache.set(`chat:${chatId}`, result);
+        return result;
+      }
+    }
   } catch {
-    return {};
+    // fallback silencioso
   }
+  return byLead ?? byChat ?? {};
 }
 
 export async function setLeadPreferences(
   userId: string,
   leadId: string,
-  prefs: Partial<LeadPreferences>
+  prefs: Partial<LeadPreferences>,
+  chatId?: number,
 ) {
   try {
-    const current = leadPrefsCache.get(leadId) ?? {};
-    const updated = { ...current, ...prefs };
-    leadPrefsCache.set(leadId, updated);
+    const current =
+      (leadId ? leadPrefsCache.get(leadId) : undefined) ??
+      (chatId ? leadPrefsCache.get(`chat:${chatId}`) : undefined) ??
+      {};
+    const updated: LeadPreferences = {
+      ...current,
+      ...prefs,
+      ...(chatId ? { chat_id: chatId } : {}),
+    };
+    if (leadId) leadPrefsCache.set(leadId, updated);
+    if (chatId) leadPrefsCache.set(`chat:${chatId}`, updated);
 
-    if (isUuid(leadId)) {
-      // Gravação assíncrona em background sem bloquear o envio de mensagens para o lead
-      supabaseAdmin
-        .from("activity_logs")
-        .insert({
-          user_id: userId,
-          entity: "lead_preference",
-          action: "update_preferences",
-          entity_id: leadId,
-          metadata: updated as Record<string, unknown>,
-        })
-        .then(
-          () => undefined,
-          (e) => console.warn("Falha ao salvar preferência do lead:", e),
-        );
+    if (isUuid(userId) && (isUuid(leadId) || chatId)) {
+      const { error } = await supabaseAdmin.from("activity_logs").insert({
+        user_id: userId,
+        entity: "lead_preference",
+        action: "update_preferences",
+        entity_id: isUuid(leadId) ? leadId : null,
+        metadata: updated as Record<string, unknown>,
+      });
+      if (error) console.warn("Falha ao salvar preferência do lead:", error.message);
     }
 
     return updated;
@@ -1317,10 +1347,15 @@ export async function handleLanguageSelect(params: {
   messageId?: number | undefined;
   language: "pt" | "en";
 }) {
-  setLeadPreferences(params.userId, params.leadId, {
-    language: params.language,
-    ...(params.language === "pt" ? { currency: "BRL" } : {}),
-  });
+  await setLeadPreferences(
+    params.userId,
+    params.leadId,
+    {
+      language: params.language,
+      ...(params.language === "pt" ? { currency: "BRL" } : { currency: "USD" }),
+    },
+    params.chatId,
+  );
 
   const { cfg } = await getCachedBotConfig(params.botId, params.userId);
 
@@ -1408,7 +1443,15 @@ export async function handleCurrencySelect(params: {
 }) {
   // Mostra digitando imediatamente pro lead
   sendChatAction(params.token, params.chatId, "typing").catch(() => undefined);
-  setLeadPreferences(params.userId, params.leadId, { currency: params.currency });
+  await setLeadPreferences(
+    params.userId,
+    params.leadId,
+    {
+      language: params.currency === "BRL" ? "pt" : "en",
+      currency: params.currency,
+    },
+    params.chatId,
+  );
 
   const { cfg } = await getCachedBotConfig(params.botId, params.userId);
   const { formatCurrencyPrice } = await import("@/lib/flow-advanced");
@@ -2172,6 +2215,150 @@ export async function sendPixPaymentMessages(params: {
 }
 
 /**
+ * Gera um link de Checkout Internacional (USD / EUR / GBP) para ofertas customizadas (Downsell / Upsell)
+ * quando o lead selecionou o idioma Inglês.
+ */
+export async function sendCustomInternationalOfferCheckout(params: {
+  userId: string;
+  botId: string;
+  token: string;
+  leadId: string;
+  chatId: number;
+  flowId?: string | null;
+  productName: string;
+  description: string;
+  successMessage?: string;
+  amountBrl: number;
+  currency: "USD" | "EUR" | "GBP";
+  duration?: string;
+}) {
+  const { cfg } = await getCachedBotConfig(params.botId, params.userId);
+  const { formatCurrencyPrice } = await import("@/lib/flow-advanced");
+  const conv = formatCurrencyPrice(params.amountBrl, params.currency);
+  const currSymbol = params.currency === "EUR" ? "€" : params.currency === "GBP" ? "£" : "$";
+  const formatted = `${currSymbol} ${conv.amount.toFixed(2)} ${params.currency}`;
+  const amountCents = Math.max(100, Math.round(conv.amount * 100));
+
+  let leadName = "Lead";
+  if (isUuid(params.leadId)) {
+    try {
+      const { data: lead } = await supabaseAdmin
+        .from("leads")
+        .select("name,telegram_username")
+        .eq("id", params.leadId)
+        .maybeSingle();
+      if (lead) leadName = lead.name || (lead.telegram_username ? `@${lead.telegram_username}` : "Lead");
+    } catch {}
+  }
+
+  const { resolveWhopCredentials, createWhopCheckoutSession } = await import("@/lib/payments/whop.server");
+  const whopCreds = await resolveWhopCredentials(params.userId).catch(() => null);
+  const activeProvider: "whop" | "stripe" = whopCreds ? "whop" : "stripe";
+
+  let orderId = `${activeProvider}-${Date.now()}`;
+  try {
+    const { data: pendingPayment } = await supabaseAdmin
+      .from("payments")
+      .insert({
+        user_id: params.userId,
+        bot_id: params.botId,
+        lead_id: isUuid(params.leadId) ? params.leadId : null,
+        amount_cents: amountCents,
+        currency: params.currency,
+        method: "card",
+        provider: activeProvider,
+        status: "pending",
+        product_name: params.productName,
+        description: `${params.description} · ${formatted}`,
+        success_message: params.successMessage || null,
+        flow_id: params.flowId || null,
+      })
+      .select("id")
+      .maybeSingle();
+    if (pendingPayment?.id) orderId = pendingPayment.id;
+  } catch {}
+
+  const domain = process.env.DOMAIN || "https://www.botcashx.online";
+  const botUsername = (cfg.bots?.username || "").replace("@", "");
+  const successRedirectUrl = `${domain}/checkout?success=true&provider=${activeProvider}&payment_id=${orderId}&plan_name=${encodeURIComponent(params.productName)}&price=${conv.amount.toFixed(2)}&currency=${params.currency}${botUsername ? `&bot_user=${encodeURIComponent(botUsername)}` : ""}`;
+  let checkoutUrl = `${domain}/checkout?plan_name=${encodeURIComponent(params.productName)}&price=${conv.amount.toFixed(2)}&currency=${params.currency}&lead_id=${params.leadId}&bot_id=${params.botId}&payment_id=${orderId}&provider=${activeProvider}`;
+
+  if (whopCreds) {
+    try {
+      const whopSession = await createWhopCheckoutSession({
+        userId: params.userId,
+        mode: "payment",
+        currency: params.currency,
+        unitAmountCents: amountCents,
+        productName: params.productName,
+        productDescription: `${params.productName} (${formatted})`,
+        redirectUrl: successRedirectUrl,
+        metadata: {
+          user_id: params.userId,
+          seller_user_id: params.userId,
+          platform_receiver: "central_whop",
+          bot_id: params.botId,
+          lead_id: params.leadId,
+          payment_id: orderId,
+          plan_name: params.productName,
+          currency: params.currency,
+        },
+      });
+      if (whopSession?.url) {
+        checkoutUrl = whopSession.url;
+        if (isUuid(orderId) && whopSession.id) {
+          try {
+            await supabaseAdmin
+              .from("payments")
+              .update({ external_id: whopSession.id, provider: "whop" })
+              .eq("id", orderId);
+          } catch {}
+        }
+      }
+    } catch (e) {
+      console.warn("[custom-intl-whop-warn]", e);
+    }
+  }
+
+  await Promise.allSettled([
+    logActivity(
+      params.userId,
+      "pagamento",
+      `Pedido Internacional (${params.currency}) gerado por ${leadName} · ${params.productName} (${formatted})`,
+      orderId,
+      { lead_name: leadName, lead_id: params.leadId, plan_name: params.productName, amount_cents: amountCents, currency: params.currency },
+    ),
+    notify(
+      params.userId,
+      "info",
+      `🛒 Pedido Gerado (${params.currency}) — ${leadName}`,
+      `Novo pedido de ${formatted} gerado por ${leadName} (${params.productName}).`,
+      "payment",
+      orderId,
+    ),
+  ]);
+
+  const lines = [
+    `⭐ <b>${params.productName.toUpperCase()}</b>`,
+    "",
+    `• Duration: <b>${params.duration || "Lifetime Access"}</b>`,
+    `• Special Price: <b>${formatted}</b>`,
+    "",
+    "🔒 <b>Secure International Checkout</b>",
+    "Click the button below to complete your payment with Credit Card, Apple Pay or Google Pay:",
+  ];
+
+  await sendMessage(params.token, params.chatId, lines.join("\n"), {
+    inline_keyboard: [
+      [{ text: `💳 Pay ${formatted} Now ↗`, url: checkoutUrl }],
+      [{ text: "↩️ Back to Plans", callback_data: "nav:plans" }],
+    ],
+  });
+
+  return { orderId };
+}
+
+/**
  * Gera e envia a cobrança PIX imediata de um plano selecionado.
  */
 export async function handlePixPlanPurchase(params: {
@@ -2849,31 +3036,43 @@ async function dispatchConfiguredUpsells(
       });
     }
 
+    const prefs = await getLeadPreferences(ctx?.leadId || "", chatId);
+    const isEn = prefs.language === "en";
+    const intlCurr: "USD" | "EUR" | "GBP" =
+      prefs.currency === "EUR" || prefs.currency === "GBP" ? prefs.currency : "USD";
+    const { formatCurrencyPrice } = await import("@/lib/flow-advanced");
+    const { translateToEnglish } = await import("@/lib/downsell.server");
+
     const rows: Array<Array<{ text: string; callback_data: string }>> = [];
     for (const up of upPlans) {
       if (!up?.name?.trim()) continue;
-      const cents = Math.max(
-        100,
-        Math.round((Number(up.discountPrice) || Number(up.originalPrice) || 19.9) * 100),
-      );
-      const priceStr = (cents / 100).toFixed(2).replace(".", ",");
+      const brlPrice = Number(up.discountPrice) || Number(up.originalPrice) || 19.9;
+      const btnText = isEn
+        ? `🔥 ${up.name.trim().slice(0, 24)} — ${formatCurrencyPrice(brlPrice, intlCurr).formatted}`
+        : `🔥 ${up.name.trim().slice(0, 24)} — R$ ${brlPrice.toFixed(2).replace(".", ",")}`;
       rows.push([
         {
-          text: `🔥 ${up.name.trim().slice(0, 24)} — R$ ${priceStr}`,
+          text: btnText,
           callback_data: `upsell_pay:${seq.id}:${up.id}`,
         },
       ]);
     }
     if (seq.showRefuseButton) {
+      const refuseTxt = seq.refuseButtonText?.trim() || "Não quero, obrigado";
       rows.push([
         {
-          text: seq.refuseButtonText?.trim() || "Não quero, obrigado",
+          text: isEn ? await translateToEnglish(refuseTxt) : refuseTxt,
           callback_data: "decline_upsell",
         },
       ]);
     }
     const upsellMarkup = rows.length > 0 ? { inline_keyboard: rows } : undefined;
-    const upsellText = seq.message?.trim() || "🔥 Oferta VIP exclusiva pós-compra liberada para você:";
+    const rawUpsellText = seq.message?.trim() || "🔥 Oferta VIP exclusiva pós-compra liberada para você:";
+    const upsellText = isEn
+      ? seq.message?.trim()
+        ? await translateToEnglish(seq.message.trim())
+        : "🔥 Exclusive VIP post-purchase offer unlocked for you:"
+      : rawUpsellText;
     const seqMedia = (Array.isArray(seq.media) ? seq.media : []).filter((m: any) => Boolean(m?.fileId || m?.url));
 
     if (seqMedia.length > 1 && seq.mediaMode === "showcase") {

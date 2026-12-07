@@ -6,14 +6,58 @@ import {
   sendVideo,
   sendWelcomeMedia,
   sendPixPaymentMessages,
+  sendCustomInternationalOfferCheckout,
   getLeadPreferences,
   buildVitrineRow,
   type VitrineScope,
 } from "@/lib/telegram.server";
-import { normalizeAdvancedConfig, type SequenceStep } from "@/lib/flow-advanced";
+import { formatCurrencyPrice, normalizeAdvancedConfig, type SequenceStep } from "@/lib/flow-advanced";
+
+const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+function isUuid(v?: string | null): v is string {
+  return typeof v === "string" && UUID_REGEX.test(v);
+}
+
+const translationCache = new Map<string, string>();
+
+/** Traduz texto PT → EN preservando quebras de linha e tags HTML básicas do Telegram. */
+export async function translateToEnglish(rawText: string): Promise<string> {
+  const trimmed = rawText.trim();
+  if (!trimmed) return "";
+  const cached = translationCache.get(trimmed);
+  if (cached) return cached;
+
+  try {
+    // Protege tags HTML (<b>, </b>, <i>, etc.) e placeholders ({nome}, {plano})
+    const tokens: string[] = [];
+    const masked = trimmed.replace(/(<\/?[a-z][^>]*>|\{[a-z0-9_.]+\})/gi, (m) => {
+      const idx = tokens.length;
+      tokens.push(m);
+      return `@@T${idx}@@`;
+    });
+
+    const url = `https://translate.googleapis.com/translate_a/single?client=gtx&sl=auto&tl=en&dt=t&q=${encodeURIComponent(masked)}`;
+    const res = await fetch(url, { signal: AbortSignal.timeout(2500) });
+    if (res.ok) {
+      const data = (await res.json()) as unknown;
+      if (Array.isArray(data) && Array.isArray(data[0])) {
+        let translated = (data[0] as Array<[string]>).map((part) => part?.[0] ?? "").join("");
+        translated = translated.replace(/@@\s*T\s*(\d+)\s*@@/gi, (_m, n) => tokens[Number(n)] ?? "");
+        if (translated.trim()) {
+          translationCache.set(trimmed, translated.trim());
+          return translated.trim();
+        }
+      }
+    }
+  } catch {
+    // fallback silencioso mantém texto original
+  }
+  return trimmed;
+}
 
 export type DownsellItem = {
   id: string;
+  dedup_key?: string;
   trigger_type: "start" | "pix" | "upsell";
   chat_id: number;
   bot_id: string;
@@ -59,14 +103,14 @@ export async function scheduleDelayedUpsell(params: {
     const delayMs = computeDelayMs(params.sequence);
     const now = Date.now();
     const scheduledFor = new Date(now + delayMs).toISOString();
-    const entityId = `upsell:${params.botId}:${params.leadId}:${params.sequence.id}:${params.orderId}`;
+    const dedupKey = `upsell:${params.botId}:${params.chatId}:${params.sequence.id}:${params.orderId}`;
 
     const { data: existing } = await supabaseAdmin
       .from("activity_logs")
       .select("id")
       .eq("entity", "scheduled_upsell")
-      .eq("entity_id", entityId)
       .eq("action", "pending")
+      .eq("metadata->>dedup_key", dedupKey)
       .limit(1)
       .maybeSingle();
 
@@ -74,6 +118,7 @@ export async function scheduleDelayedUpsell(params: {
 
     const payload: DownsellItem = {
       id: `up-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      dedup_key: dedupKey,
       trigger_type: "upsell",
       order_id: params.orderId,
       chat_id: params.chatId,
@@ -89,13 +134,18 @@ export async function scheduleDelayedUpsell(params: {
       created_at: new Date(now).toISOString(),
     };
 
-    await supabaseAdmin.from("activity_logs").insert({
+    const { error: insErr } = await supabaseAdmin.from("activity_logs").insert({
       user_id: params.userId,
       entity: "scheduled_upsell",
-      entity_id: entityId,
+      entity_id: isUuid(params.leadId) ? params.leadId : null,
       action: "pending",
       metadata: payload as unknown as Record<string, unknown>,
     });
+
+    if (insErr) {
+      console.error("[upsell-schedule-insert-error]", insErr.message);
+      return false;
+    }
 
     return true;
   } catch (err) {
@@ -157,18 +207,20 @@ export async function scheduleStartDownsells(params: {
     const activeSequences = sequences.filter((s) => s.enabled);
     if (activeSequences.length === 0) return 0;
 
-    // Verifica se o lead já tem pedido pago aprovado antes de agendar
-    const { data: paid } = await supabaseAdmin
-      .from("payments")
-      .select("id")
-      .eq("lead_id", params.leadId)
-      .eq("status", "approved")
-      .limit(1)
-      .maybeSingle();
+    // Verifica se o lead já tem pedido pago aprovado antes de agendar (somente se leadId for UUID válido)
+    if (isUuid(params.leadId)) {
+      const { data: paid } = await supabaseAdmin
+        .from("payments")
+        .select("id")
+        .eq("lead_id", params.leadId)
+        .eq("status", "approved")
+        .limit(1)
+        .maybeSingle();
 
-    if (paid) {
-      console.log(`[downsell] Lead ${params.leadId} já possui pedido pago aprovado. Ignorando agendamento de /start.`);
-      return 0;
+      if (paid) {
+        console.log(`[downsell] Lead ${params.leadId} já possui pedido pago aprovado. Ignorando agendamento de /start.`);
+        return 0;
+      }
     }
 
     let scheduledCount = 0;
@@ -177,15 +229,15 @@ export async function scheduleStartDownsells(params: {
     for (const seq of activeSequences) {
       const delayMs = computeDelayMs(seq);
       const scheduledFor = new Date(now + delayMs).toISOString();
-      const entityId = `start:${params.botId}:${params.leadId}:${seq.id}`;
+      const dedupKey = `start:${params.botId}:${params.chatId}:${seq.id}`;
 
       // Evita duplicidade se já houver agendamento pendente para a mesma sequência
       const { data: existing } = await supabaseAdmin
         .from("activity_logs")
         .select("id")
         .eq("entity", "scheduled_downsell")
-        .eq("entity_id", entityId)
         .eq("action", "pending")
+        .eq("metadata->>dedup_key", dedupKey)
         .limit(1)
         .maybeSingle();
 
@@ -193,6 +245,7 @@ export async function scheduleStartDownsells(params: {
 
       const payload: DownsellItem = {
         id: `ds-start-${now}-${Math.random().toString(36).slice(2, 7)}`,
+        dedup_key: dedupKey,
         trigger_type: "start",
         chat_id: params.chatId,
         bot_id: params.botId,
@@ -207,13 +260,18 @@ export async function scheduleStartDownsells(params: {
         created_at: new Date(now).toISOString(),
       };
 
-      await supabaseAdmin.from("activity_logs").insert({
+      const { error: insErr } = await supabaseAdmin.from("activity_logs").insert({
         user_id: params.userId,
         entity: "scheduled_downsell",
-        entity_id: entityId,
+        entity_id: isUuid(params.leadId) ? params.leadId : null,
         action: "pending",
         metadata: payload as unknown as Record<string, unknown>,
       });
+
+      if (insErr) {
+        console.error("[downsell-start-insert-error]", insErr.message);
+        continue;
+      }
 
       scheduledCount++;
     }
@@ -268,14 +326,14 @@ export async function schedulePixDownsells(params: {
     for (const seq of activeSequences) {
       const delayMs = computeDelayMs(seq);
       const scheduledFor = new Date(now + delayMs).toISOString();
-      const entityId = `pix:${params.botId}:${params.leadId}:${seq.id}:${params.orderId}`;
+      const dedupKey = `pix:${params.botId}:${params.chatId}:${seq.id}:${params.orderId}`;
 
       const { data: existing } = await supabaseAdmin
         .from("activity_logs")
         .select("id")
         .eq("entity", "scheduled_downsell")
-        .eq("entity_id", entityId)
         .eq("action", "pending")
+        .eq("metadata->>dedup_key", dedupKey)
         .limit(1)
         .maybeSingle();
 
@@ -283,6 +341,7 @@ export async function schedulePixDownsells(params: {
 
       const payload: DownsellItem = {
         id: `ds-pix-${now}-${Math.random().toString(36).slice(2, 7)}`,
+        dedup_key: dedupKey,
         trigger_type: "pix",
         order_id: params.orderId,
         chat_id: params.chatId,
@@ -298,13 +357,18 @@ export async function schedulePixDownsells(params: {
         created_at: new Date(now).toISOString(),
       };
 
-      await supabaseAdmin.from("activity_logs").insert({
+      const { error: insErr } = await supabaseAdmin.from("activity_logs").insert({
         user_id: params.userId,
         entity: "scheduled_downsell",
-        entity_id: entityId,
+        entity_id: isUuid(params.leadId) ? params.leadId : null,
         action: "pending",
         metadata: payload as unknown as Record<string, unknown>,
       });
+
+      if (insErr) {
+        console.error("[downsell-pix-insert-error]", insErr.message);
+        continue;
+      }
 
       scheduledCount++;
     }
@@ -443,7 +507,7 @@ export async function processScheduledDownsells(): Promise<{
         const isUpsell = row.entity === "scheduled_upsell" || item.trigger_type === "upsell";
 
         // 1. Para Downsells: se o lead já pagou, cancela imediatamente (Upsells NÃO cancelam!)
-        if (!isUpsell) {
+        if (!isUpsell && isUuid(item.lead_id)) {
           const { data: paid } = await supabaseAdmin
             .from("payments")
             .select("id")
@@ -484,9 +548,11 @@ export async function processScheduledDownsells(): Promise<{
           continue;
         }
 
-        // 3. Respeita o idioma selecionado pelo lead
-        const prefs = await getLeadPreferences(item.lead_id);
-        const lang = prefs.language || "pt";
+        // 3. Respeita o idioma e moeda escolhidos pelo lead (busca por leadId e fallback por chat_id)
+        const prefs = await getLeadPreferences(item.lead_id, item.chat_id);
+        const lang: "pt" | "en" = prefs.language === "en" ? "en" : "pt";
+        const intlCurrency: "USD" | "EUR" | "GBP" =
+          prefs.currency === "EUR" || prefs.currency === "GBP" ? prefs.currency : "USD";
 
         const seq = item.sequence;
         if (!seq) {
@@ -494,12 +560,22 @@ export async function processScheduledDownsells(): Promise<{
           continue;
         }
 
-        // 4. Monta a copy e botões da oferta (usa planos da sequência ou fallback dos planos do fluxo com desconto)
-        const copyText =
+        // 4. Monta a copy no idioma escolhido pelo lead (traduz automaticamente se o lead escolheu Inglês)
+        const rawPtCopy =
           seq.message?.trim() ||
           (isUpsell
             ? "🔥 Oferta VIP exclusiva pós-compra liberada para você:"
             : "Aproveite esta condição especial exclusiva para você hoje!");
+        const customEnCopy = ((seq as unknown as Record<string, unknown>)["messageEn"] as string | undefined)?.trim();
+        const copyText =
+          lang === "en"
+            ? customEnCopy ||
+              (seq.message?.trim()
+                ? await translateToEnglish(seq.message.trim())
+                : isUpsell
+                ? "🔥 Exclusive VIP post-purchase offer unlocked for you:"
+                : "🔥 Special limited-time offer unlocked exclusively for you today!")
+            : rawPtCopy;
 
         let offerPlans = Array.isArray(seq.plans) && seq.plans.length > 0 ? seq.plans : [];
         if (offerPlans.length === 0 && item.flow_id) {
@@ -527,12 +603,14 @@ export async function processScheduledDownsells(): Promise<{
         const cbPrefix = isUpsell ? "upsell_pay" : "downsell_pay";
 
         for (const plan of offerPlans) {
-          const price = Number(plan.discountPrice || plan.originalPrice || 0);
-          const priceFormatted =
-            lang === "en"
-              ? `$ ${price.toFixed(2)}`
-              : `R$ ${price.toFixed(2).replace(".", ",")}`;
-          const btnLabel = `🔥 ${plan.name} por ${priceFormatted}`;
+          const brlPrice = Number(plan.discountPrice || plan.originalPrice || 0);
+          let btnLabel: string;
+          if (lang === "en") {
+            const conv = formatCurrencyPrice(brlPrice, intlCurrency);
+            btnLabel = `🔥 ${plan.name} — ${conv.formatted}`;
+          } else {
+            btnLabel = `🔥 ${plan.name} por R$ ${brlPrice.toFixed(2).replace(".", ",")}`;
+          }
           inline_keyboard.push([
             {
               text: btnLabel,
@@ -542,9 +620,10 @@ export async function processScheduledDownsells(): Promise<{
         }
 
         if (isUpsell && seq.showRefuseButton) {
+          const rawRefuse = seq.refuseButtonText?.trim() || "Não quero, obrigado";
           inline_keyboard.push([
             {
-              text: seq.refuseButtonText?.trim() || "Não quero, obrigado",
+              text: lang === "en" ? await translateToEnglish(rawRefuse) : rawRefuse,
               callback_data: "decline_upsell",
             },
           ]);
@@ -675,12 +754,13 @@ export async function processScheduledDownsells(): Promise<{
             user_id: row.user_id,
             entity: "downsell_execution",
             action: "downsell_sent",
-            entity_id: item.lead_id,
+            entity_id: isUuid(item.lead_id) ? item.lead_id : null,
             metadata: {
               trigger_type: item.trigger_type,
               sequence_title: item.sequence_title,
               chat_id: item.chat_id,
               bot_id: item.bot_id,
+              language: lang,
               sent_at: now.toISOString(),
             },
           });
@@ -790,9 +870,42 @@ export async function handleDownsellPurchase(params: {
       }
     }
 
-    const amountCents = Math.max(100, Math.round(Number(plan.discountPrice || plan.originalPrice || 7.9) * 100));
+    const brlAmount = Number(plan.discountPrice || plan.originalPrice || 7.9);
+    const amountCents = Math.max(100, Math.round(brlAmount * 100));
     const customDelivery =
       seq?.deliveryDestination?.trim() || cfg.downsell?.deliveryDestination?.trim() || "";
+
+    // Respeita o idioma do lead: se Inglês, gera Checkout Internacional (USD/EUR/GBP) em vez de PIX brasileiro
+    const prefs = await getLeadPreferences(params.leadId, params.chatId);
+    if (prefs.language === "en") {
+      const intlCurr: "USD" | "EUR" | "GBP" =
+        prefs.currency === "EUR" || prefs.currency === "GBP" ? prefs.currency : "USD";
+      const { orderId } = await sendCustomInternationalOfferCheckout({
+        userId: params.userId,
+        botId: params.botId,
+        token: params.token,
+        leadId: params.leadId,
+        chatId: params.chatId,
+        flowId: flow?.id || null,
+        productName: plan.name,
+        description: `Downsell · ${plan.name}`,
+        successMessage: customDelivery
+          ? `Payment confirmed! Access your VIP content here:\n\n${customDelivery}`
+          : "Payment confirmed! Your special access has been unlocked!",
+        amountBrl: brlAmount,
+        currency: intlCurr,
+        duration: plan.duration || "Lifetime Access",
+      });
+      await schedulePixDownsells({
+        userId: params.userId,
+        botId: params.botId,
+        leadId: params.leadId,
+        chatId: params.chatId,
+        orderId,
+        flowId: flow?.id,
+      });
+      return;
+    }
 
     const { createPixCharge } = await import("@/lib/finance.server");
     const charge = await createPixCharge({
@@ -893,7 +1006,8 @@ export async function handleUpsellPurchase(params: {
       }
     }
 
-    const amountCents = Math.max(100, Math.round(Number(plan.discountPrice || plan.originalPrice || 19.9) * 100));
+    const brlAmount = Number(plan.discountPrice || plan.originalPrice || 19.9);
+    const amountCents = Math.max(100, Math.round(brlAmount * 100));
     const upsellDest =
       seq?.deliveryDestination?.trim() || cfg.upsell?.deliveryDestination?.trim() || "";
     const upsellMsgRaw =
@@ -905,6 +1019,29 @@ export async function handleUpsellPurchase(params: {
       : upsellDest
       ? `${upsellMsgRaw}\n\n${upsellDest}`
       : upsellMsgRaw;
+
+    // Respeita o idioma do lead: se Inglês, gera Checkout Internacional (USD/EUR/GBP)
+    const prefs = await getLeadPreferences(params.leadId, params.chatId);
+    if (prefs.language === "en") {
+      const intlCurr: "USD" | "EUR" | "GBP" =
+        prefs.currency === "EUR" || prefs.currency === "GBP" ? prefs.currency : "USD";
+      const enDelivery = await translateToEnglish(upsellDeliveryMsg);
+      await sendCustomInternationalOfferCheckout({
+        userId: params.userId,
+        botId: params.botId,
+        token: params.token,
+        leadId: params.leadId,
+        chatId: params.chatId,
+        flowId: flow?.id || null,
+        productName: `Upsell: ${plan.name}`,
+        description: `Upsell · ${plan.name}`,
+        successMessage: enDelivery,
+        amountBrl: brlAmount,
+        currency: intlCurr,
+        duration: plan.duration || "Lifetime Access",
+      });
+      return;
+    }
 
     const { createPixCharge } = await import("@/lib/finance.server");
     const charge = await createPixCharge({

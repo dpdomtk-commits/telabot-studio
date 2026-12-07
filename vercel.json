@@ -8,7 +8,7 @@
   },
   "crons": [
     {
-      "path": "/api/public/webhooks/syncpay",
+      "path": "/api/public/cron/downsells",
       "schedule": "0 3 * * *"
     }
   ]

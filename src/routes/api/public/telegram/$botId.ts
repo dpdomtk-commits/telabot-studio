@@ -56,7 +56,7 @@ type TelegramUpdate = {
   message?: {
     message_id?: number;
     chat?: { id?: number };
-    from?: { id?: number; username?: string; first_name?: string };
+    from?: { id?: number; username?: string; first_name?: string; language_code?: string };
     text?: string;
     caption?: string;
     photo?: Array<{ file_id?: string }>;
@@ -493,7 +493,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
               chatId,
             });
 
-            // Aguarda até 2s para garantir que o lead exista e os downsells de /start sejam salvos antes da Vercel encerrar a função
+            // Aguarda até 2s para garantir que o lead exista, idioma inicial salvo e downsells de /start gravados
             try {
               const resolvedLeadId =
                 leadCache.get(leadKey)?.id ??
@@ -502,6 +502,21 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
                   new Promise<null>((r) => setTimeout(() => r(null), 1200)),
                 ])) ??
                 fallbackLeadId;
+              const tgLangCode = (update.message?.from?.language_code || "").toLowerCase();
+              const inferredLang: "pt" | "en" =
+                tgLangCode && !tgLangCode.startsWith("pt") ? "en" : "pt";
+              const existingPrefs = await getLeadPreferences(resolvedLeadId, chatId);
+              if (!existingPrefs.language) {
+                await telegramMod.setLeadPreferences(
+                  bot.user_id,
+                  resolvedLeadId,
+                  {
+                    language: inferredLang,
+                    currency: inferredLang === "en" ? "USD" : "BRL",
+                  },
+                  chatId,
+                );
+              }
               const { scheduleStartDownsells, processScheduledDownsells } = await import(
                 "@/lib/downsell.server"
               );
@@ -825,7 +840,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
           if (data === "nav:plans") {
             const [{ cfg }, prefs] = await Promise.all([
               getCachedBotConfig(bot.id),
-              getLeadPreferences(leadId),
+              getLeadPreferences(leadId, chatId),
             ]);
             if (prefs.language === "en" && prefs.currency && prefs.currency !== "BRL") {
               await sendIntlPlansMenu(
