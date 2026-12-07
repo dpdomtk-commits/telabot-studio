@@ -1,9 +1,7 @@
 import { useRef, useState } from "react";
-import { Plus, Trash2, Video, Image as ImageIcon, Music, Sparkles, Loader2, Upload } from "lucide-react";
-import { Button } from "@/components/ui/button";
-import { Badge } from "@/components/ui/badge";
+import { Plus, Trash2, Video, Image as ImageIcon, Music, Sparkles, Loader2 } from "lucide-react";
 import { toast } from "sonner";
-import { uploadMedia, kindFromFile, type MediaKind } from "@/lib/media";
+import { uploadMedia, kindFromFile } from "@/lib/media";
 
 export type FlowMediaItem = {
   id: string;
@@ -23,6 +21,13 @@ interface FlowMediaUploaderProps {
   onModeChange?: (mode: "separated" | "grouped") => void;
 }
 
+type PendingUpload = {
+  tempId: string;
+  previewUrl: string;
+  kind: "image" | "video" | "audio";
+  name: string;
+};
+
 export function FlowMediaUploader({
   media = [],
   onChange,
@@ -31,72 +36,99 @@ export function FlowMediaUploader({
   onModeChange,
 }: FlowMediaUploaderProps) {
   const fileInputRef = useRef<HTMLInputElement>(null);
-  const [uploading, setUploading] = useState(false);
+  const [pendingUploads, setPendingUploads] = useState<PendingUpload[]>([]);
+  const mediaRef = useRef(media);
+  mediaRef.current = media;
 
   async function handleFileSelect(event: React.ChangeEvent<HTMLInputElement>) {
     const fileList = event.target.files;
     if (!fileList || fileList.length === 0) return;
 
-    const availableSlots = maxItems - media.length;
+    const availableSlots = maxItems - (mediaRef.current.length + pendingUploads.length);
     if (availableSlots <= 0) {
       toast.error(`Limite máximo de ${maxItems} mídias atingido`);
+      if (fileInputRef.current) fileInputRef.current.value = "";
       return;
     }
 
     const filesToUpload = Array.from(fileList).slice(0, availableSlots);
-    setUploading(true);
+    if (fileInputRef.current) fileInputRef.current.value = "";
 
-    try {
-      const addedItems: FlowMediaItem[] = [];
-
-      for (const file of filesToUpload) {
-        const kind = kindFromFile(file);
-
-        // Converte primeiro para base64 persistente para garantir visualização e envio
-        const base64Data = await new Promise<string>((resolve) => {
-          const reader = new FileReader();
-          reader.onloadend = () => resolve((reader.result as string) || "");
-          reader.readAsDataURL(file);
-        });
-
-        let telegramFileId = "";
-        let finalUrl = base64Data;
-
-        // Tenta upload para o servidor/Telegram em background
-        try {
-          const asset = await uploadMedia(file, kind);
-          if (asset?.telegram_file_id) {
-            telegramFileId = asset.telegram_file_id;
-            if (asset.telegram_file_id.startsWith("http")) {
-              finalUrl = asset.telegram_file_id;
-            }
-          }
-        } catch (uploadErr) {
-          console.warn("Upload fallback permanente base64:", uploadErr);
-        }
-
-        addedItems.push({
-          id: Math.random().toString(36).slice(2, 9),
-          url: finalUrl,
-          fileId: telegramFileId || finalUrl,
-          kind: kind === "audio" ? "audio" : kind === "video" ? "video" : "image",
+    // Prévia instantânea (0ms) sem FileReader/base64 bloqueando a tela
+    const placeholders: Array<{ file: File; pending: PendingUpload }> = filesToUpload.map((file) => {
+      const rawKind = kindFromFile(file);
+      const kind: "image" | "video" | "audio" =
+        rawKind === "audio" ? "audio" : rawKind === "video" ? "video" : "image";
+      return {
+        file,
+        pending: {
+          tempId: `up-${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+          previewUrl: URL.createObjectURL(file),
+          kind,
           name: file.name,
-          caption: "",
-          isDynamic: false,
-        });
-      }
+        },
+      };
+    });
 
-      onChange([...media, ...addedItems]);
+    setPendingUploads((prev) => [...prev, ...placeholders.map((p) => p.pending)]);
+
+    // Envia todos os arquivos selecionados EM PARALELO direto para o Storage (São Paulo)
+    const results = await Promise.allSettled(
+      placeholders.map(async ({ file, pending }) => {
+        try {
+          const asset = await uploadMedia(file, pending.kind);
+          const finalUrl = asset.telegram_file_id;
+          return {
+            tempId: pending.tempId,
+            previewUrl: pending.previewUrl,
+            item: {
+              id: Math.random().toString(36).slice(2, 9),
+              url: finalUrl,
+              fileId: finalUrl,
+              kind: pending.kind,
+              name: file.name,
+              caption: "",
+              isDynamic: false,
+            } as FlowMediaItem,
+          };
+        } finally {
+          setPendingUploads((prev) => prev.filter((p) => p.tempId !== pending.tempId));
+        }
+      }),
+    );
+
+    const addedItems: FlowMediaItem[] = [];
+    let failedCount = 0;
+
+    for (const res of results) {
+      if (res.status === "fulfilled") {
+        URL.revokeObjectURL(res.value.previewUrl);
+        addedItems.push(res.value.item);
+      } else {
+        failedCount++;
+      }
+    }
+
+    for (const { pending } of placeholders) {
+      if (!addedItems.some((a) => a.name === pending.name)) {
+        URL.revokeObjectURL(pending.previewUrl);
+      }
+    }
+
+    if (addedItems.length > 0) {
+      onChange([...mediaRef.current, ...addedItems]);
       toast.success(
         addedItems.length === 1
-          ? "Mídia adicionada com sucesso!"
-          : `${addedItems.length} mídias adicionadas com sucesso!`
+          ? "Mídia enviada!"
+          : `${addedItems.length} mídias enviadas!`,
       );
-    } catch (e) {
-      toast.error(e instanceof Error ? e.message : "Erro ao carregar mídia");
-    } finally {
-      setUploading(false);
-      if (fileInputRef.current) fileInputRef.current.value = "";
+    }
+    if (failedCount > 0) {
+      toast.error(
+        failedCount === 1
+          ? "Falha ao enviar 1 mídia. Tente novamente."
+          : `Falha ao enviar ${failedCount} mídias. Tente novamente.`,
+      );
     }
   }
 
@@ -105,10 +137,10 @@ export function FlowMediaUploader({
   }
 
   function handleToggleDynamic(id: string) {
-    onChange(
-      media.map((m) => (m.id === id ? { ...m, isDynamic: !m.isDynamic } : m))
-    );
+    onChange(media.map((m) => (m.id === id ? { ...m, isDynamic: !m.isDynamic } : m)));
   }
+
+  const totalCount = media.length + pendingUploads.length;
 
   return (
     <div className="space-y-3">
@@ -161,12 +193,11 @@ export function FlowMediaUploader({
             key={item.id}
             className="group relative flex flex-col justify-between overflow-hidden rounded-xl border border-border/80 bg-surface/50 p-1 w-32 h-44 transition hover:border-primary/50 shadow-sm"
           >
-            {/* Visual preview */}
             <div className="relative w-full h-32 rounded-lg overflow-hidden bg-black/40 flex items-center justify-center">
               {item.kind === "video" ? (
                 <div className="relative w-full h-full flex items-center justify-center bg-black/60">
                   {item.url ? (
-                    <video src={item.url} className="w-full h-full object-cover" />
+                    <video src={item.url} preload="metadata" className="w-full h-full object-cover" />
                   ) : (
                     <Video className="size-8 text-primary" />
                   )}
@@ -185,11 +216,11 @@ export function FlowMediaUploader({
                 <img
                   src={item.url || "/placeholder.svg"}
                   alt={item.name || "Preview"}
+                  loading="lazy"
                   className="w-full h-full object-cover"
                 />
               )}
 
-              {/* Botão de excluir */}
               <button
                 type="button"
                 onClick={() => handleRemove(item.id)}
@@ -200,7 +231,6 @@ export function FlowMediaUploader({
               </button>
             </div>
 
-            {/* Controle Mídia Dinâmica */}
             <div className="mt-1 flex items-center justify-between px-1">
               <button
                 type="button"
@@ -218,27 +248,40 @@ export function FlowMediaUploader({
           </div>
         ))}
 
-        {media.length < maxItems && (
+        {/* Cards com prévia instantânea enquanto envia em paralelo */}
+        {pendingUploads.map((p) => (
+          <div
+            key={p.tempId}
+            className="relative flex flex-col justify-between overflow-hidden rounded-xl border border-blue-500/40 bg-surface/50 p-1 w-32 h-44 shadow-sm"
+          >
+            <div className="relative w-full h-32 rounded-lg overflow-hidden bg-black/60 flex items-center justify-center">
+              {p.kind === "image" ? (
+                <img src={p.previewUrl} alt={p.name} className="w-full h-full object-cover opacity-60" />
+              ) : p.kind === "video" ? (
+                <video src={p.previewUrl} preload="metadata" className="w-full h-full object-cover opacity-50" />
+              ) : (
+                <Music className="size-8 text-blue-400 opacity-60" />
+              )}
+              <div className="absolute inset-0 flex flex-col items-center justify-center bg-black/45 text-white gap-1">
+                <Loader2 className="size-5 animate-spin text-cyan-400" />
+                <span className="text-[10px] font-semibold">Enviando...</span>
+              </div>
+            </div>
+            <p className="px-1.5 pb-1 text-[10px] text-zinc-400 truncate">{p.name}</p>
+          </div>
+        ))}
+
+        {totalCount < maxItems && (
           <button
             type="button"
-            disabled={uploading}
             onClick={() => fileInputRef.current?.click()}
-            className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border/80 bg-surface/30 w-32 h-44 text-muted-foreground transition hover:border-primary/60 hover:text-primary hover:bg-primary/5 cursor-pointer disabled:opacity-50"
+            className="flex flex-col items-center justify-center rounded-xl border-2 border-dashed border-border/80 bg-surface/30 w-32 h-44 text-muted-foreground transition hover:border-primary/60 hover:text-primary hover:bg-primary/5 cursor-pointer"
           >
-            {uploading ? (
-              <>
-                <Loader2 className="size-6 animate-spin mb-1 text-primary" />
-                <span className="text-[11px] font-medium">Enviando...</span>
-              </>
-            ) : (
-              <>
-                <div className="rounded-full bg-surface-hover p-2 mb-2 border border-border group-hover:border-primary/40">
-                  <Plus className="size-5" />
-                </div>
-                <span className="text-xs font-medium text-foreground">Adicionar mídia</span>
-                <span className="text-[10px] text-muted-foreground">({media.length}/{maxItems})</span>
-              </>
-            )}
+            <div className="rounded-full bg-surface-hover p-2 mb-2 border border-border">
+              <Plus className="size-5" />
+            </div>
+            <span className="text-xs font-medium text-foreground">Adicionar mídia</span>
+            <span className="text-[10px] text-muted-foreground">({totalCount}/{maxItems})</span>
           </button>
         )}
       </div>
