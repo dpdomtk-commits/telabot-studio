@@ -308,25 +308,28 @@ export async function createWhopCheckoutSession(params: {
     return { ok: res.ok && Boolean(purchaseUrl), status: res.status, data, purchaseUrl };
   };
 
-  // 1. Se houver um plan_id fixo da Whop informado no plano (ou padrão), usa direto
+  // 1. Se houver um plan_id / variant_id fixo da Whop informado no plano, usa direto
   const explicitPlanId = (params.whopPlanId || "").trim();
   if (explicitPlanId && explicitPlanId.startsWith("plan_")) {
     const attempt = await postConfig({
-      plan_id: explicitPlanId,
+      mode: "payment",
+      account_id: creds.companyId || undefined,
+      variant_id: explicitPlanId,
       redirect_url: params.redirectUrl,
       metadata: cleanMeta,
     });
     if (attempt.ok && attempt.purchaseUrl) {
       return { id: String(attempt.data.id || explicitPlanId), url: String(attempt.purchaseUrl) };
     }
-    console.warn("[whop-explicit-plan-failed]", attempt.status, attempt.data);
+    console.warn("[whop-explicit-variant-failed]", attempt.status, attempt.data);
   }
 
-  // 2. Checkout dinâmico inline com preço, moeda e título do plano do Telegram
+  // 2. Checkout dinâmico inline (Whop API v1: account_id + variant) com preço, moeda e título do plano
   if (!creds.companyId) {
     if (creds.defaultPlanId) {
       const attempt = await postConfig({
-        plan_id: creds.defaultPlanId,
+        mode: "payment",
+        variant_id: creds.defaultPlanId,
         redirect_url: params.redirectUrl,
         metadata: cleanMeta,
       });
@@ -342,55 +345,63 @@ export async function createWhopCheckoutSession(params: {
     );
   }
 
+  const productId =
+    creds.productId ||
+    (await resolveOrCreateWhopProductId(creds.apiKey, creds.companyId, params.productName));
+
   const isSub = params.mode === "subscription";
-  const planBody: Record<string, any> = {
-    company_id: creds.companyId,
+  const variantBody: Record<string, any> = {
+    account_id: creds.companyId,
+    ...(productId ? { product_id: productId } : {}),
+    title: (params.productName || "VIP Access").slice(0, 80),
     currency,
-    plan_type: isSub ? "renewal" : "one_time",
+    billing_type: isSub ? "renewal" : "one_time",
     initial_price: amountMajor,
-    ...(isSub ? { renewal_price: amountMajor, billing_period: 30 } : {}),
-    ...(creds.productId
-      ? { product_id: creds.productId }
-      : {
-          product: {
-            title: (params.productName || "VIP Access").slice(0, 80),
-            ...(params.productDescription
-              ? { description: params.productDescription.slice(0, 240) }
-              : {}),
-          },
-        }),
+    visibility: "hidden",
+    ...(isSub ? { renewal_price: amountMajor, billing_period: 30 } : { billing_period: null }),
   };
 
   let attempt = await postConfig({
+    account_id: creds.companyId,
     mode: "payment",
     redirect_url: params.redirectUrl,
     metadata: cleanMeta,
-    plan: planBody,
+    variant: variantBody,
   });
 
-  // Fallback: caso a conta Whop exija product_id existente ao invés de inline product
-  if (!attempt.ok && !creds.productId) {
-    const resolvedProductId = await resolveOrCreateWhopProductId(
-      creds.apiKey,
-      creds.companyId,
-      params.productName,
-    );
-    if (resolvedProductId) {
-      const retryPlan = { ...planBody, product_id: resolvedProductId };
-      delete retryPlan.product;
-      attempt = await postConfig({
-        mode: "payment",
-        redirect_url: params.redirectUrl,
-        metadata: cleanMeta,
-        plan: retryPlan,
+  // Fallback 1: cria a variant em POST /variants e depois cria o checkout_configuration com variant_id
+  if (!attempt.ok) {
+    try {
+      const varRes = await fetch(`${WHOP_API_BASE}/variants`, {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${creds.apiKey}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify(variantBody),
       });
+      const varData = (await varRes.json().catch(() => ({}))) as any;
+      if (varRes.ok && varData?.id) {
+        attempt = await postConfig({
+          mode: "payment",
+          account_id: creds.companyId,
+          variant_id: String(varData.id),
+          redirect_url: params.redirectUrl,
+          metadata: cleanMeta,
+        });
+      }
+    } catch (varErr) {
+      console.warn("[whop-create-variant-fallback-err]", varErr);
     }
   }
 
-  // Fallback final: se o usuário configurou um defaultPlanId
+  // Fallback 2: se o usuário configurou um defaultPlanId
   if (!attempt.ok && creds.defaultPlanId) {
     attempt = await postConfig({
-      plan_id: creds.defaultPlanId,
+      mode: "payment",
+      account_id: creds.companyId,
+      variant_id: creds.defaultPlanId,
       redirect_url: params.redirectUrl,
       metadata: cleanMeta,
     });

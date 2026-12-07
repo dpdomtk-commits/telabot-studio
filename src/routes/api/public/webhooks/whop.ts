@@ -89,6 +89,7 @@ export const Route = createFileRoute("/api/public/webhooks/whop")({
             eventType === "payment.succeeded" ||
             eventType === "payment_succeeded" ||
             eventType === "checkout.completed" ||
+            eventType === "membership.activated" ||
             eventType === "membership.went_valid" ||
             eventType === "membership_went_valid" ||
             status === "paid" ||
