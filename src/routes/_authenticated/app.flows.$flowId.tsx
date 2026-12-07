@@ -18,7 +18,8 @@ import {
   type Node,
 } from "@xyflow/react";
 import "@xyflow/react/dist/style.css";
-import { ArrowLeft, Save, Trash2, Loader2, Search } from "lucide-react";
+import { ArrowLeft, Save, Trash2, Loader2, Search, Webhook, Copy, Play } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
 import { supabase } from "@/integrations/supabase/client";
 import { flowNodeTypes, type FlowNodeData } from "@/components/app/flow/FlowNodes";
 import { nodeDefinitions, nodeGroups, nodeByType } from "@/lib/flow-nodes";
@@ -71,12 +72,16 @@ function FlowEditorPage() {
   const [removedSteps, setRemovedSteps] = useState<string[]>([]);
   const [saving, setSaving] = useState(false);
   const [search, setSearch] = useState("");
+  const [n8nEnabled, setN8nEnabled] = useState(false);
+  const [n8nUrl, setN8nUrl] = useState("");
+  const [n8nSecret, setN8nSecret] = useState("");
+  const [testingN8n, setTestingN8n] = useState(false);
 
   const { data, isLoading } = useQuery({
     queryKey: ["flow-editor", flowId],
     queryFn: async () => {
       const [flow, steps, connections] = await Promise.all([
-        supabase.from("flows").select("id,name,description,status,mode,bots(name)").eq("id", flowId).maybeSingle(),
+        supabase.from("flows").select("id,name,description,status,mode,simple_config,bots(name)").eq("id", flowId).maybeSingle(),
         supabase.from("flow_steps").select("id,type,title,config,position,position_x,position_y").eq("flow_id", flowId),
         supabase
           .from("flow_connections")
@@ -96,6 +101,16 @@ function FlowEditorPage() {
 
   useEffect(() => {
     if (!data) return;
+
+    const existingCfg = (data.flow?.simple_config ?? {}) as Record<string, unknown>;
+    const existingN8n = existingCfg["n8n"] as
+      | { enabled?: boolean; webhookUrl?: string; secretHeader?: string }
+      | undefined;
+    if (existingN8n) {
+      setN8nEnabled(Boolean(existingN8n.enabled));
+      setN8nUrl(String(existingN8n.webhookUrl || ""));
+      setN8nSecret(String(existingN8n.secretHeader || ""));
+    }
 
     setNodes(
       data.steps.map((s, index) => ({
@@ -224,7 +239,22 @@ function FlowEditorPage() {
         if (error) throw error;
       }
 
-      toast.success("Fluxo salvo");
+      const prevCfg = ((data?.flow?.simple_config ?? {}) as Record<string, any>) || {};
+      const nextCfg = {
+        ...prevCfg,
+        n8n: {
+          enabled: n8nEnabled,
+          webhookUrl: n8nUrl.trim(),
+          secretHeader: n8nSecret.trim(),
+          events: ["start", "pix_generated", "payment_approved"],
+        },
+      };
+      await supabase
+        .from("flows")
+        .update({ simple_config: nextCfg as never, updated_at: new Date().toISOString() })
+        .eq("id", flowId);
+
+      toast.success("Fluxo n8n salvo");
       setRemovedSteps([]);
       await qc.invalidateQueries({ queryKey: ["flow-editor", flowId] });
     } catch (e) {
@@ -263,9 +293,107 @@ function FlowEditorPage() {
           </div>
           <Badge variant="secondary">{data?.flow?.status ?? "draft"}</Badge>
         </div>
-        <Button onClick={save} disabled={saving}>
-          {saving ? <Loader2 className="animate-spin" /> : <Save />} Salvar fluxo
-        </Button>
+        <div className="flex items-center gap-2">
+          <Button asChild variant="outline" size="sm">
+            <Link to="/app/flows/$flowId/simple" params={{ flowId }}>
+              Configurar Funil Padrão
+            </Link>
+          </Button>
+          <Button onClick={save} disabled={saving}>
+            {saving ? <Loader2 className="animate-spin" /> : <Save />} Salvar fluxo n8n
+          </Button>
+        </div>
+      </div>
+
+      {/* Painel de Integração Webhook n8n (Estilo SharkBot) */}
+      <div className="rounded-2xl border border-violet-500/30 bg-violet-950/15 p-3.5 flex flex-col lg:flex-row lg:items-center gap-3">
+        <div className="flex items-center gap-2.5 shrink-0">
+          <div className="flex size-8 items-center justify-center rounded-lg bg-violet-500/20 text-violet-300 border border-violet-500/30">
+            <Webhook className="size-4" />
+          </div>
+          <div>
+            <p className="text-xs font-bold text-white flex items-center gap-2">
+              Integração Webhook n8n
+              <Switch checked={n8nEnabled} onCheckedChange={setN8nEnabled} />
+            </p>
+            <p className="text-[10px] text-zinc-400">
+              Envia eventos (/start, PIX gerado, venda aprovada) para seu workflow no n8n.
+            </p>
+          </div>
+        </div>
+        <div className="grid flex-1 gap-2 sm:grid-cols-[1.6fr_1fr]">
+          <Input
+            value={n8nUrl}
+            onChange={(e) => setN8nUrl(e.target.value)}
+            placeholder="https://seu-n8n.dominio.com/webhook/cashbot"
+            className="h-8 text-xs font-mono bg-black/50 border-white/10"
+          />
+          <Input
+            value={n8nSecret}
+            onChange={(e) => setN8nSecret(e.target.value)}
+            placeholder="X-Cashbot-Secret (opcional)"
+            className="h-8 text-xs font-mono bg-black/50 border-white/10"
+          />
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            className="h-8 text-xs border-white/10"
+            onClick={() => {
+              const sample = JSON.stringify(
+                {
+                  event: "start",
+                  flow_id: flowId,
+                  flow_name: data?.flow?.name ?? "Fluxo n8n",
+                  bot_id: "bot-uuid",
+                  lead_id: "lead-uuid",
+                  chat_id: 123456789,
+                  timestamp: new Date().toISOString(),
+                },
+                null,
+                2,
+              );
+              navigator.clipboard.writeText(sample);
+              toast.success("Payload JSON de exemplo copiado!");
+            }}
+          >
+            <Copy className="size-3.5 mr-1" /> JSON
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={!n8nUrl.trim() || testingN8n}
+            className="h-8 text-xs bg-violet-600 hover:bg-violet-500 text-white"
+            onClick={async () => {
+              setTestingN8n(true);
+              try {
+                const res = await fetch(n8nUrl.trim(), {
+                  method: "POST",
+                  headers: {
+                    "Content-Type": "application/json",
+                    ...(n8nSecret.trim() ? { "X-Cashbot-Secret": n8nSecret.trim() } : {}),
+                  },
+                  body: JSON.stringify({
+                    event: "test_ping",
+                    flow_id: flowId,
+                    flow_name: data?.flow?.name ?? "Fluxo n8n",
+                    timestamp: new Date().toISOString(),
+                  }),
+                });
+                if (res.ok) toast.success(`Webhook n8n respondeu HTTP ${res.status}!`);
+                else toast.error(`n8n retornou HTTP ${res.status}`);
+              } catch (err: any) {
+                toast.error(`Erro ao chamar n8n (verifique CORS ou URL): ${err?.message || "Falha de rede"}`);
+              } finally {
+                setTestingN8n(false);
+              }
+            }}
+          >
+            <Play className="size-3 mr-1" /> {testingN8n ? "Testando..." : "Testar"}
+          </Button>
+        </div>
       </div>
 
       <div className="grid min-h-0 flex-1 gap-4 lg:grid-cols-[260px_1fr_300px]">

@@ -652,19 +652,6 @@ export function compileAdvancedConfig(config: AdvancedFlowConfig): CompiledFlow 
     });
   });
 
-  // Botões de links externos / pagamentos mundiais
-  if (config.welcome.redirectButtons && config.welcome.redirectButtons.length > 0) {
-    for (const b of config.welcome.redirectButtons) {
-      if (b.active && b.url) {
-        buttonsConfig.push({
-          text: b.label || "PAGAMENTOS MUNDIAIS 🇺🇸 🇬🇧 🇪🇺 ↗",
-          url: b.url,
-          color: (b as any).color || "red",
-        });
-      }
-    }
-  }
-
   // 2 e 3. Mensagem de Boas-vindas e Menu de Planos (SEM REPETIÇÃO DE TEXTO!)
   let plansMenuKey = "";
 

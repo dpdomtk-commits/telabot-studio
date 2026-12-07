@@ -918,6 +918,27 @@ export async function handleTelegramStart(params: {
 }) {
   const { cfg, flow } = await getCachedBotConfig(params.botId, params.userId);
 
+  // Disparo assíncrono para Webhook n8n caso o fluxo tenha integração n8n ativa (não bloqueia o /start)
+  const n8nCfg = (cfg as any)?.n8n as { enabled?: boolean; webhookUrl?: string; secretHeader?: string } | undefined;
+  if (n8nCfg?.enabled && n8nCfg?.webhookUrl && /^https?:\/\//i.test(n8nCfg.webhookUrl)) {
+    void fetch(n8nCfg.webhookUrl.trim(), {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(n8nCfg.secretHeader ? { "X-Cashbot-Secret": n8nCfg.secretHeader } : {}),
+      },
+      body: JSON.stringify({
+        event: "start",
+        flow_id: flow?.id ?? null,
+        bot_id: params.botId,
+        user_id: params.userId,
+        lead_id: params.leadId,
+        chat_id: params.chatId,
+        timestamp: new Date().toISOString(),
+      }),
+    }).catch(() => undefined);
+  }
+
   const welcomeText =
     cfg.welcome?.startMessage?.trim() ||
     cfg.gate?.welcomeMessagePt?.trim() ||
@@ -1098,18 +1119,11 @@ export function buildBrlPlansPayload(cfg: any) {
     ]);
   }
 
-  // Botão CTA / Links de Redirecionamento / Suporte (Seções 1 e 3)
+  // Botão CTA / Suporte (Seções 1 e 3)
   if (cfg.welcome?.hasCtaButton && cfg.welcome?.ctaButtonUrl && /^https?:\/\//i.test(cfg.welcome.ctaButtonUrl)) {
     inline_keyboard.push([
       { text: cfg.welcome.ctaButtonText?.trim() || "🔗 Acessar Link", url: cfg.welcome.ctaButtonUrl.trim() },
     ]);
-  }
-  if (Array.isArray(cfg.welcome?.redirectButtons)) {
-    for (const btn of cfg.welcome.redirectButtons) {
-      if (btn?.active !== false && btn?.url && /^https?:\/\//i.test(btn.url)) {
-        inline_keyboard.push([{ text: btn.label?.trim() || "🔗 Acessar", url: btn.url.trim() }]);
-      }
-    }
   }
   if (cfg.bots?.supportUsername?.trim()) {
     const sup = cfg.bots.supportUsername.replace("@", "").trim();

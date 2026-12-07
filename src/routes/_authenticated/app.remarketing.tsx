@@ -24,6 +24,10 @@ import {
   Upload,
   Loader2,
   Repeat,
+  Webhook,
+  Copy,
+  ChevronRight,
+  ChevronLeft,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { sendRemarketingBroadcast, triggerDownsellQueueNow } from "@/lib/telegram.functions";
@@ -72,19 +76,35 @@ export interface StandaloneCampaignPlan {
   price: number;
 }
 
+export type AudienceSegment =
+  | "all"
+  | "not_bought"
+  | "bought"
+  | "pix_generated"
+  | "vip_expired"
+  | "group_members";
+
+export type AudiencePeriod = "total" | "today" | "yesterday" | "7d" | "30d";
+
 export interface StandaloneCampaign {
   id: string;
   name: string;
   isActive: boolean;
   target: "pix_pending" | "abandoned" | "all_leads";
+  segment?: AudienceSegment | undefined;
+  period?: AudiencePeriod | undefined;
   delayLabel: string;
   delayHours: number;
   recurrenceHours?: number | undefined;
   recurrenceLabel?: string | undefined;
   message: string;
+  variants?: string[] | undefined;
   offerName?: string | undefined;
   discountPrice?: number | undefined;
   plans?: StandaloneCampaignPlan[] | undefined;
+  orderBumpEnabled?: boolean | undefined;
+  orderBumpTitle?: string | undefined;
+  orderBumpPrice?: number | undefined;
   mediaUrl?: string | undefined;
   mediaKind?: "image" | "video" | undefined;
   sentCount?: number | undefined;
@@ -92,6 +112,28 @@ export interface StandaloneCampaign {
   flowIds: string[];
   createdAt: string;
 }
+
+const AUDIENCE_SEGMENTS: Array<{
+  id: AudienceSegment;
+  label: string;
+  desc: string;
+  legacyTarget: "pix_pending" | "abandoned" | "all_leads";
+}> = [
+  { id: "all", label: "Todos os Leads", desc: "Toda a base ativa dos fluxos", legacyTarget: "all_leads" },
+  { id: "not_bought", label: "Não Compraram", desc: "Deram /start e ainda não pagaram", legacyTarget: "abandoned" },
+  { id: "bought", label: "Já Compraram", desc: "Clientes com pedido aprovado (upsell/novidades)", legacyTarget: "all_leads" },
+  { id: "pix_generated", label: "PIX Gerado", desc: "Geraram PIX e não finalizaram", legacyTarget: "pix_pending" },
+  { id: "vip_expired", label: "VIP Expirado", desc: "Assinaturas vencidas para renovação", legacyTarget: "all_leads" },
+  { id: "group_members", label: "Membros de Grupo", desc: "Leads ativos nos grupos VIP", legacyTarget: "all_leads" },
+];
+
+const AUDIENCE_PERIODS: Array<{ id: AudiencePeriod; label: string }> = [
+  { id: "total", label: "Total" },
+  { id: "today", label: "Hoje" },
+  { id: "yesterday", label: "Ontem" },
+  { id: "7d", label: "7 dias" },
+  { id: "30d", label: "30 dias" },
+];
 
 const RECURRENCE_OPTIONS: Array<{ value: string; hours: number; label: string }> = [
   { value: "0", hours: 0, label: "Sem recorrência (Apenas 1 disparo)" },
@@ -202,23 +244,48 @@ export function RemarketingPage() {
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingCampaignId, setEditingCampaignId] = useState<string | null>(null);
+  const [wizardStep, setWizardStep] = useState<1 | 2 | 3 | 4 | 5>(1);
 
-  // Form State
+  // Form State (Wizard 5 Etapas Estilo SharkBot)
   const [formName, setFormName] = useState("");
   const [formTarget, setFormTarget] = useState<"pix_pending" | "abandoned" | "all_leads">("pix_pending");
+  const [formSegment, setFormSegment] = useState<AudienceSegment>("pix_generated");
+  const [formPeriod, setFormPeriod] = useState<AudiencePeriod>("total");
   const [formDelay, setFormDelay] = useState("0.25");
   const [formDelayLabel, setFormDelayLabel] = useState("15 minutos");
   const [formRecurrenceHours, setFormRecurrenceHours] = useState("3");
   const [formRecurrenceLabel, setFormRecurrenceLabel] = useState("De 3 em 3 horas");
   const [formMessage, setFormMessage] = useState("");
+  const [formVariants, setFormVariants] = useState<string[]>([]);
   const [formOfferName, setFormOfferName] = useState("");
   const [formDiscountPrice, setFormDiscountPrice] = useState("");
   const [formPlans, setFormPlans] = useState<StandaloneCampaignPlan[]>([]);
+  const [formOrderBumpEnabled, setFormOrderBumpEnabled] = useState(false);
+  const [formOrderBumpTitle, setFormOrderBumpTitle] = useState("");
+  const [formOrderBumpPrice, setFormOrderBumpPrice] = useState("");
   const [formMediaUrl, setFormMediaUrl] = useState("");
   const [formMediaKind, setFormMediaKind] = useState<"image" | "video">("image");
   const [formSelectedFlowIds, setFormSelectedFlowIds] = useState<string[]>([]);
   const [uploadingFormMedia, setUploadingFormMedia] = useState(false);
   const formMediaInputRef = useRef<HTMLInputElement>(null);
+
+  // Estado da aba N8N Remarketing (Estilo SharkBot)
+  const [n8nRemarketingUrl, setN8nRemarketingUrl] = useState(() => {
+    try {
+      return localStorage.getItem("cashbot_n8n_remarketing_url") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [n8nRemarketingSecret, setN8nRemarketingSecret] = useState(() => {
+    try {
+      return localStorage.getItem("cashbot_n8n_remarketing_secret") || "";
+    } catch {
+      return "";
+    }
+  });
+  const [n8nSegment, setN8nSegment] = useState<AudienceSegment>("pix_generated");
+  const [triggeringN8n, setTriggeringN8n] = useState(false);
 
   // Broadcast state
   const [broadcastTarget, setBroadcastTarget] = useState<"pix_pending" | "abandoned" | "all_leads">("pix_pending");
@@ -384,8 +451,11 @@ export function RemarketingPage() {
 
   function handleOpenCreateDialog() {
     setEditingCampaignId(null);
+    setWizardStep(1);
     setFormName("");
     setFormTarget("pix_pending");
+    setFormSegment("pix_generated");
+    setFormPeriod("total");
     setFormDelay("0.25");
     setFormDelayLabel("15 minutos");
     setFormRecurrenceHours("3");
@@ -393,9 +463,13 @@ export function RemarketingPage() {
     setFormMessage(
       "Oi {nome}! Notamos que seu código PIX para o {plano} ainda está pendente. Seu acesso está reservado aguardando você:\n\n<code>{pix_copia_cola}</code>",
     );
+    setFormVariants([]);
     setFormOfferName("");
     setFormDiscountPrice("");
     setFormPlans([]);
+    setFormOrderBumpEnabled(false);
+    setFormOrderBumpTitle("");
+    setFormOrderBumpPrice("");
     setFormMediaUrl("");
     setFormMediaKind("image");
     setFormSelectedFlowIds(flows.map((f) => f.id));
@@ -404,8 +478,14 @@ export function RemarketingPage() {
 
   function handleOpenEditDialog(c: StandaloneCampaign) {
     setEditingCampaignId(c.id);
+    setWizardStep(1);
     setFormName(c.name);
     setFormTarget(c.target);
+    setFormSegment(
+      c.segment ||
+        (c.target === "pix_pending" ? "pix_generated" : c.target === "abandoned" ? "not_bought" : "all"),
+    );
+    setFormPeriod(c.period || "total");
     setFormDelay(String(c.delayHours));
     setFormDelayLabel(c.delayLabel);
     const recHours = c.recurrenceHours ?? 3;
@@ -413,6 +493,7 @@ export function RemarketingPage() {
     setFormRecurrenceHours(String(recHours));
     setFormRecurrenceLabel(c.recurrenceLabel || recOpt?.label || `De ${recHours} em ${recHours} horas`);
     setFormMessage(c.message);
+    setFormVariants(c.variants || []);
     setFormOfferName(c.offerName || "");
     setFormDiscountPrice(c.discountPrice ? String(c.discountPrice) : "");
     setFormPlans(
@@ -422,6 +503,9 @@ export function RemarketingPage() {
         ? [{ id: `legacy-${c.id}`, name: c.offerName, price: c.discountPrice }]
         : [],
     );
+    setFormOrderBumpEnabled(Boolean(c.orderBumpEnabled));
+    setFormOrderBumpTitle(c.orderBumpTitle || "");
+    setFormOrderBumpPrice(c.orderBumpPrice ? String(c.orderBumpPrice) : "");
     setFormMediaUrl(c.mediaUrl || "");
     setFormMediaKind(c.mediaKind || "image");
     setFormSelectedFlowIds(c.flowIds || []);
@@ -430,13 +514,16 @@ export function RemarketingPage() {
 
   function handleSaveCampaign() {
     if (!formName.trim()) {
-      return toast.error("Informe o nome da campanha");
+      toast.error("Informe o nome da campanha");
+      return;
     }
     if (!formMessage.trim()) {
-      return toast.error("Escreva a mensagem da campanha");
+      toast.error("Escreva a mensagem da campanha");
+      return;
     }
     if (flows.length > 0 && formSelectedFlowIds.length === 0) {
-      return toast.error("Selecione pelo menos um fluxo para vincular à campanha");
+      toast.error("Selecione pelo menos um fluxo para vincular à campanha");
+      return;
     }
 
     const offer = formOfferName.trim();
@@ -447,6 +534,9 @@ export function RemarketingPage() {
     const recOpt = RECURRENCE_OPTIONS.find((r) => r.value === formRecurrenceHours);
     const recLabel = recOpt?.label ?? (recHours > 0 ? `De ${recHours} em ${recHours} horas` : "Disparo único");
 
+    const cleanedVariants = formVariants.map((v) => v.trim()).filter(Boolean);
+    const parsedObPrice = formOrderBumpPrice ? Number(formOrderBumpPrice) : 0;
+
     if (editingCampaignId) {
       setCampaigns((prev) =>
         prev.map((c) =>
@@ -455,14 +545,20 @@ export function RemarketingPage() {
                 ...c,
                 name: formName.trim(),
                 target: formTarget,
+                segment: formSegment,
+                period: formPeriod,
                 delayHours: Number(formDelay),
                 delayLabel: formDelayLabel,
                 recurrenceHours: recHours,
                 recurrenceLabel: recLabel,
                 message: formMessage.trim(),
+                variants: cleanedVariants.length > 0 ? cleanedVariants : undefined,
                 offerName: offer || undefined,
                 discountPrice: parsedDiscount > 0 ? parsedDiscount : undefined,
                 plans: cleanedPlans.length > 0 ? cleanedPlans : undefined,
+                orderBumpEnabled: formOrderBumpEnabled,
+                orderBumpTitle: formOrderBumpEnabled ? formOrderBumpTitle.trim() || undefined : undefined,
+                orderBumpPrice: formOrderBumpEnabled && parsedObPrice > 0 ? parsedObPrice : undefined,
                 mediaUrl: media || undefined,
                 mediaKind: media ? formMediaKind : undefined,
                 flowIds: formSelectedFlowIds,
@@ -477,14 +573,24 @@ export function RemarketingPage() {
         name: formName.trim(),
         isActive: true,
         target: formTarget,
+        segment: formSegment,
+        period: formPeriod,
         delayHours: Number(formDelay),
         delayLabel: formDelayLabel,
         recurrenceHours: recHours,
         recurrenceLabel: recLabel,
         message: formMessage.trim(),
+        ...(cleanedVariants.length > 0 ? { variants: cleanedVariants } : {}),
         ...(offer ? { offerName: offer } : {}),
         ...(parsedDiscount > 0 ? { discountPrice: parsedDiscount } : {}),
         ...(cleanedPlans.length > 0 ? { plans: cleanedPlans } : {}),
+        ...(formOrderBumpEnabled
+          ? {
+              orderBumpEnabled: true,
+              orderBumpTitle: formOrderBumpTitle.trim() || undefined,
+              orderBumpPrice: parsedObPrice > 0 ? parsedObPrice : undefined,
+            }
+          : {}),
         ...(media ? { mediaUrl: media, mediaKind: formMediaKind } : {}),
         flowIds: formSelectedFlowIds,
         createdAt: new Date().toISOString(),
@@ -584,10 +690,12 @@ export function RemarketingPage() {
 
   async function handleSendBroadcast() {
     if (!broadcastMessage.trim()) {
-      return toast.error("Digite a mensagem do disparo");
+      toast.error("Digite a mensagem do disparo");
+      return;
     }
     if (broadcastFlowIds.length === 0 && flows.length > 0) {
-      return toast.error("Selecione quais fluxos terão o disparo de remarketing");
+      toast.error("Selecione quais fluxos terão o disparo de remarketing");
+      return;
     }
 
     setSendingBroadcast(true);
@@ -727,21 +835,28 @@ export function RemarketingPage() {
             className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#1049B8]/30 data-[state=active]:to-[#38BDF8]/30 data-[state=active]:text-[#60A5FA] data-[state=active]:border data-[state=active]:border-[#1049B8]/50"
           >
             <Layers className="size-3.5 mr-2" />
-            Campanhas & Escada ({campaigns.length})
+            Remarketing ({campaigns.length})
+          </TabsTrigger>
+          <TabsTrigger
+            value="n8n"
+            className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-violet-600/30 data-[state=active]:to-cyan-500/30 data-[state=active]:text-violet-300 data-[state=active]:border data-[state=active]:border-violet-500/50"
+          >
+            <Webhook className="size-3.5 mr-2" />
+            N8N
           </TabsTrigger>
           <TabsTrigger
             value="broadcast"
             className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#1049B8]/30 data-[state=active]:to-[#38BDF8]/30 data-[state=active]:text-[#60A5FA] data-[state=active]:border data-[state=active]:border-[#1049B8]/50"
           >
             <Send className="size-3.5 mr-2" />
-            Disparo Imediato em Massa
+            Disparo Imediato
           </TabsTrigger>
           <TabsTrigger
             value="queue"
             className="data-[state=active]:bg-gradient-to-r data-[state=active]:from-[#1049B8]/30 data-[state=active]:to-[#38BDF8]/30 data-[state=active]:text-[#60A5FA] data-[state=active]:border data-[state=active]:border-[#1049B8]/50"
           >
             <ListOrdered className="size-3.5 mr-2" />
-            Fila de Downsell em Tempo Real ({pendingQueueCount})
+            Fila de Downsell ({pendingQueueCount})
           </TabsTrigger>
         </TabsList>
 
@@ -1339,450 +1454,809 @@ export function RemarketingPage() {
             )}
           </div>
         </TabsContent>
-      </Tabs>
 
-      {/* DIALOG DE CRIAÇÃO / EDIÇÃO DE CAMPANHA */}
-      <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-        <DialogContent className="max-w-2xl bg-[#09090E] border-white/15 text-white max-h-[90vh] overflow-y-auto">
-          <DialogHeader>
-            <DialogTitle className="text-lg font-bold text-white flex items-center gap-2">
-              <Sparkles className="size-5 text-[#38BDF8]" />
-              {editingCampaignId ? "Editar Campanha de Remarketing" : "Nova Campanha de Remarketing"}
-            </DialogTitle>
-            <DialogDescription className="text-xs text-zinc-400">
-              Configure o gatilho, tempo de espera, mensagem e selecione quais fluxos farão parte desta campanha.
-            </DialogDescription>
-          </DialogHeader>
-
-          <div className="space-y-4 py-2">
-            <div className="space-y-2">
-              <Label className="text-xs text-zinc-300 font-semibold">Nome da Campanha</Label>
-              <Input
-                value={formName}
-                onChange={(e) => setFormName(e.target.value)}
-                placeholder="Ex: Recuperação PIX 15 Minutos"
-                className="bg-black/50 border-white/10 text-white"
-              />
-            </div>
-
-            <div className="grid gap-3 sm:grid-cols-2">
-              <div className="space-y-2">
-                <Label className="text-xs text-zinc-300 font-semibold">Público-Alvo / Gatilho</Label>
-                <Select
-                  value={formTarget}
-                  onValueChange={(val: "pix_pending" | "abandoned" | "all_leads") => setFormTarget(val)}
-                >
-                  <SelectTrigger className="bg-black/50 border-white/10 text-white">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-zinc-900 border-white/10 text-white">
-                    <SelectItem value="pix_pending">⚡ PIX Gerado Pendente (Aguardando)</SelectItem>
-                    <SelectItem value="abandoned">⏳ Abandono no Início (/start)</SelectItem>
-                    <SelectItem value="all_leads">👥 Todos os Leads sem Compra</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-
-              <div className="space-y-2">
-                <Label className="text-xs text-zinc-300 font-semibold">Tempo de Espera (Delay Inicial)</Label>
-                <Select
-                  value={formDelay}
-                  onValueChange={(val) => {
-                    setFormDelay(val);
-                    const labels: Record<string, string> = {
-                      "0.08": "5 minutos",
-                      "0.25": "15 minutos",
-                      "0.5": "30 minutos",
-                      "1": "1 hora",
-                      "2": "2 horas",
-                      "3": "3 horas",
-                      "6": "6 horas",
-                      "9": "9 horas",
-                      "12": "12 horas",
-                      "15": "15 horas",
-                      "18": "18 horas",
-                      "21": "21 horas",
-                      "24": "24 horas",
-                      "48": "48 horas",
-                    };
-                    setFormDelayLabel(labels[val] || `${val}h`);
-                  }}
-                >
-                  <SelectTrigger className="bg-black/50 border-white/10 text-white">
-                    <SelectValue />
-                  </SelectTrigger>
-                  <SelectContent className="bg-zinc-900 border-white/10 text-white">
-                    <SelectItem value="0.08">5 minutos (Lembrete rápido)</SelectItem>
-                    <SelectItem value="0.25">15 minutos</SelectItem>
-                    <SelectItem value="0.5">30 minutos</SelectItem>
-                    <SelectItem value="1">1 hora</SelectItem>
-                    <SelectItem value="2">2 horas</SelectItem>
-                    <SelectItem value="3">3 horas</SelectItem>
-                    <SelectItem value="6">6 horas</SelectItem>
-                    <SelectItem value="9">9 horas</SelectItem>
-                    <SelectItem value="12">12 horas</SelectItem>
-                    <SelectItem value="15">15 horas</SelectItem>
-                    <SelectItem value="18">18 horas</SelectItem>
-                    <SelectItem value="21">21 horas</SelectItem>
-                    <SelectItem value="24">24 horas (1 dia)</SelectItem>
-                    <SelectItem value="48">48 horas (2 dias)</SelectItem>
-                  </SelectContent>
-                </Select>
-              </div>
-            </div>
-
-            {/* RECORRÊNCIA DO REMARKETING (DE 3 EM 3H ATÉ 24 EM 24H) */}
-            <div className="space-y-2 rounded-xl border border-cyan-500/25 bg-cyan-950/10 p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Label className="text-xs text-cyan-200 font-semibold flex items-center gap-1.5">
-                  <Repeat className="size-3.5 text-cyan-400" />
-                  Recorrência do Remarketing (3 em 3h até 24 em 24h)
-                </Label>
-                <span className="text-[11px] text-zinc-400">
-                  Repetição automática para quem ainda não pagou
-                </span>
-              </div>
-              <Select
-                value={formRecurrenceHours}
-                onValueChange={(val) => {
-                  setFormRecurrenceHours(val);
-                  const found = RECURRENCE_OPTIONS.find((r) => r.value === val);
-                  setFormRecurrenceLabel(found?.label || `De ${val} em ${val} horas`);
-                }}
-              >
-                <SelectTrigger className="bg-black/50 border-white/10 text-white">
-                  <SelectValue />
-                </SelectTrigger>
-                <SelectContent className="bg-zinc-900 border-white/10 text-white">
-                  {RECURRENCE_OPTIONS.map((opt) => (
-                    <SelectItem key={opt.value} value={opt.value}>
-                      {opt.label}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-            </div>
-
-            {/* SELEÇÃO DE FLUXOS QUE PARTICIPAM DA CAMPANHA */}
-            <div className="space-y-2.5 rounded-xl border border-[#1049B8]/30 bg-[#050508]/80 p-4">
-              <div className="flex items-center justify-between">
+        {/* TAB N8N: DISPAROS E AUTOMAÇÃO DE REMARKETING VIA WEBHOOK N8N (ESTILO SHARKBOT) */}
+        <TabsContent value="n8n" className="space-y-4">
+          <div className="rounded-2xl border border-violet-500/30 bg-[#09090E]/90 p-6 space-y-5 shadow-xl">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-white/10 pb-4">
+              <div className="flex items-center gap-3">
+                <div className="flex size-10 items-center justify-center rounded-xl bg-violet-500/20 text-violet-300 border border-violet-500/30">
+                  <Webhook className="size-5" />
+                </div>
                 <div>
-                  <Label className="text-xs font-bold text-white flex items-center gap-1.5">
-                    <GitBranch className="size-3.5 text-[#38BDF8]" />
-                    Fluxos participantes desta campanha
-                  </Label>
-                  <p className="text-[11px] text-zinc-400">
-                    Selecione quais fluxos ativarão esta campanha ({formSelectedFlowIds.length} selecionados)
+                  <h3 className="text-base font-bold text-white">Remarketing via N8N (Webhook Externo)</h3>
+                  <p className="text-xs text-zinc-400">
+                    Envie lotes segmentados de leads diretamente para seu workflow no n8n para disparos personalizados, CRM ou automações externas.
                   </p>
                 </div>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  onClick={handleToggleAllFlowsInForm}
-                  className="border-white/10 text-[11px] h-7 px-2"
-                >
-                  {formSelectedFlowIds.length === flows.length ? "Desmarcar Todos" : "Marcar Todos"}
-                </Button>
               </div>
+              <Badge className="bg-violet-500/20 text-violet-300 border border-violet-500/40">
+                Integração N8N
+              </Badge>
+            </div>
 
-              {loadingFlows ? (
-                <Skeleton className="h-20 w-full bg-zinc-900" />
-              ) : flows.length === 0 ? (
-                <p className="text-xs text-zinc-500 italic py-2">
-                  Nenhum fluxo encontrado. Crie um fluxo na aba Fluxos para vincular.
-                </p>
-              ) : (
-                <div className="grid gap-2 sm:grid-cols-2 max-h-44 overflow-y-auto pr-1">
-                  {flows.map((f) => {
-                    const isChecked = formSelectedFlowIds.includes(f.id);
+            <div className="grid gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <Label className="text-xs text-zinc-300">URL do Webhook n8n (POST) *</Label>
+                <Input
+                  value={n8nRemarketingUrl}
+                  onChange={(e) => {
+                    setN8nRemarketingUrl(e.target.value);
+                    try {
+                      localStorage.setItem("cashbot_n8n_remarketing_url", e.target.value);
+                    } catch {}
+                  }}
+                  placeholder="https://seu-n8n.dominio.com/webhook/remarketing"
+                  className="bg-black/50 border-white/10 font-mono text-xs text-white"
+                />
+              </div>
+              <div className="space-y-1.5">
+                <Label className="text-xs text-zinc-300">Header Secreto (Opcional — X-Cashbot-Secret)</Label>
+                <Input
+                  type="password"
+                  value={n8nRemarketingSecret}
+                  onChange={(e) => {
+                    setN8nRemarketingSecret(e.target.value);
+                    try {
+                      localStorage.setItem("cashbot_n8n_remarketing_secret", e.target.value);
+                    } catch {}
+                  }}
+                  placeholder="seu-token-secreto"
+                  className="bg-black/50 border-white/10 font-mono text-xs text-white"
+                />
+              </div>
+            </div>
+
+            <div className="space-y-2">
+              <Label className="text-xs text-zinc-300">Segmento de Leads para Enviar ao n8n</Label>
+              <div className="grid gap-2 sm:grid-cols-3">
+                {AUDIENCE_SEGMENTS.map((seg) => (
+                  <button
+                    key={seg.id}
+                    type="button"
+                    onClick={() => setN8nSegment(seg.id)}
+                    className={`rounded-xl border p-3 text-left transition ${
+                      n8nSegment === seg.id
+                        ? "border-violet-400 bg-violet-500/15 text-white"
+                        : "border-white/10 bg-black/40 text-zinc-400 hover:border-white/25"
+                    }`}
+                  >
+                    <p className="text-xs font-bold">{seg.label}</p>
+                    <p className="text-[10px] text-zinc-400 mt-0.5">{seg.desc}</p>
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2 pt-2">
+              <Button
+                type="button"
+                disabled={!n8nRemarketingUrl.trim() || triggeringN8n}
+                className="bg-gradient-to-r from-violet-600 to-cyan-500 hover:from-violet-500 hover:to-cyan-400 text-white font-bold"
+                onClick={async () => {
+                  setTriggeringN8n(true);
+                  try {
+                    const payload = {
+                      event: "remarketing_batch",
+                      segment: n8nSegment,
+                      total_leads: allLeads.length,
+                      pending_pix_count: pendingRecoveryPix.length,
+                      flows: flows.map((f) => ({ id: f.id, name: f.name, mode: f.mode })),
+                      timestamp: new Date().toISOString(),
+                    };
+                    const res = await fetch(n8nRemarketingUrl.trim(), {
+                      method: "POST",
+                      headers: {
+                        "Content-Type": "application/json",
+                        ...(n8nRemarketingSecret.trim() ? { "X-Cashbot-Secret": n8nRemarketingSecret.trim() } : {}),
+                      },
+                      body: JSON.stringify(payload),
+                    });
+                    if (res.ok) toast.success(`Webhook n8n acionado com sucesso (HTTP ${res.status})!`);
+                    else toast.error(`n8n retornou HTTP ${res.status}`);
+                  } catch (err: any) {
+                    toast.error(`Erro ao disparar para o n8n: ${err?.message || "Falha de rede"}`);
+                  } finally {
+                    setTriggeringN8n(false);
+                  }
+                }}
+              >
+                <Play className="size-4 mr-2" />
+                {triggeringN8n ? "Enviando para o n8n..." : "Disparar para o n8n Agora"}
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                className="border-white/15"
+                onClick={() => {
+                  const sample = JSON.stringify(
+                    {
+                      event: "remarketing_batch",
+                      segment: n8nSegment,
+                      total_leads: allLeads.length,
+                      pending_pix_count: pendingRecoveryPix.length,
+                      flows: flows.slice(0, 3).map((f) => ({ id: f.id, name: f.name, mode: f.mode })),
+                      timestamp: new Date().toISOString(),
+                    },
+                    null,
+                    2,
+                  );
+                  navigator.clipboard.writeText(sample);
+                  toast.success("JSON de exemplo para n8n copiado!");
+                }}
+              >
+                <Copy className="size-4 mr-2" /> Copiar JSON de Exemplo
+              </Button>
+            </div>
+          </div>
+        </TabsContent>
+      </Tabs>
+
+      {/* WIZARD 5 ETAPAS DE CRIAÇÃO / EDIÇÃO DE CAMPANHA (ESTILO SHARKBOT) */}
+      <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
+        <DialogContent className="max-w-4xl bg-[#09090E] border-white/15 text-white max-h-[92vh] overflow-y-auto p-0">
+          <div className="grid md:grid-cols-[220px_1fr] min-h-[540px]">
+            {/* Sidebar de Etapas (20% -> 100%) */}
+            <div className="border-b md:border-b-0 md:border-r border-white/10 bg-black/50 p-5 flex flex-col justify-between gap-4">
+              <div className="space-y-4">
+                <div>
+                  <p className="text-xs font-bold text-[#38BDF8] uppercase tracking-wider flex items-center gap-1.5">
+                    <Sparkles className="size-3.5" />
+                    {editingCampaignId ? "Editar Campanha" : "Nova Campanha"}
+                  </p>
+                  <div className="mt-2 h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                    <div
+                      className="h-full bg-gradient-to-r from-[#1049B8] to-[#38BDF8] transition-all duration-300"
+                      style={{ width: `${wizardStep * 20}%` }}
+                    />
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-1">Progresso: {wizardStep * 20}%</p>
+                </div>
+
+                <div className="space-y-1.5">
+                  {(
+                    [
+                      { step: 1, title: "Campanha e fluxo", pct: "20%" },
+                      { step: 2, title: "Público", pct: "40%" },
+                      { step: 3, title: "Mensagem", pct: "60%" },
+                      { step: 4, title: "Oferta e entrega", pct: "80%" },
+                      { step: 5, title: "Revisar e salvar", pct: "100%" },
+                    ] as const
+                  ).map((item) => {
+                    const active = wizardStep === item.step;
+                    const done = wizardStep > item.step;
                     return (
-                      <div
-                        key={f.id}
-                        onClick={() => handleToggleFlowInForm(f.id)}
-                        className={`flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition text-xs ${
-                          isChecked
-                            ? "bg-[#1049B8]/25 border-[#1049B8]/60 text-white"
-                            : "bg-black/40 border-white/5 text-zinc-400 hover:border-white/15 hover:text-white"
+                      <button
+                        key={item.step}
+                        type="button"
+                        onClick={() => setWizardStep(item.step)}
+                        className={`w-full flex items-center justify-between rounded-xl px-3 py-2 text-left text-xs transition ${
+                          active
+                            ? "bg-[#1049B8]/30 border border-[#38BDF8]/50 text-white font-bold"
+                            : done
+                            ? "bg-emerald-500/10 border border-emerald-500/20 text-emerald-300"
+                            : "bg-white/[0.02] border border-transparent text-zinc-400 hover:bg-white/5 hover:text-white"
                         }`}
                       >
-                        <Checkbox
-                          checked={isChecked}
-                          onCheckedChange={() => handleToggleFlowInForm(f.id)}
-                        />
-                        <div className="truncate">
-                          <p className="font-semibold truncate">{f.name}</p>
-                          <p className="text-[10px] text-zinc-500 truncate">
-                            Bot: {(f.bots as any)?.name || "Sem bot vinculado"}
-                          </p>
-                        </div>
-                      </div>
+                        <span className="flex items-center gap-2">
+                          <span
+                            className={`size-5 rounded-full flex items-center justify-center text-[10px] font-bold ${
+                              active
+                                ? "bg-[#38BDF8] text-black"
+                                : done
+                                ? "bg-emerald-500 text-black"
+                                : "bg-white/10 text-zinc-400"
+                            }`}
+                          >
+                            {item.step}
+                          </span>
+                          {item.title}
+                        </span>
+                      </button>
                     );
                   })}
                 </div>
-              )}
-            </div>
-
-            <div className="space-y-2">
-              <div className="flex items-center justify-between">
-                <Label className="text-xs text-zinc-300 font-semibold">Mensagem de Remarketing</Label>
-                <div className="flex gap-1">
-                  <button
-                    type="button"
-                    onClick={() => setFormMessage((m) => `${m} {nome}`)}
-                    className="text-[10px] bg-white/5 hover:bg-white/10 border border-white/10 px-1.5 py-0.5 rounded text-[#93C5FD]"
-                  >
-                    + &#123;nome&#125;
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormMessage((m) => `${m} {plano}`)}
-                    className="text-[10px] bg-white/5 hover:bg-white/10 border border-white/10 px-1.5 py-0.5 rounded text-[#93C5FD]"
-                  >
-                    + &#123;plano&#125;
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setFormMessage((m) => `${m} <code>{pix_copia_cola}</code>`)}
-                    className="text-[10px] bg-white/5 hover:bg-white/10 border border-white/10 px-1.5 py-0.5 rounded text-[#93C5FD]"
-                  >
-                    + PIX Copia e Cola
-                  </button>
-                </div>
-              </div>
-              <Textarea
-                rows={5}
-                value={formMessage}
-                onChange={(e) => setFormMessage(e.target.value)}
-                placeholder="Escreva a mensagem de recuperação..."
-                className="bg-black/50 border-white/10 text-white font-mono text-xs focus:border-[#38BDF8]"
-              />
-            </div>
-
-            {/* PLANOS & OFERTAS (SELECIONAR DO FLUXO OU CRIAR NOVOS) */}
-            <div className="space-y-3 rounded-xl border border-white/10 bg-black/40 p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <Label className="text-xs text-zinc-200 font-semibold">
-                    Planos & Botões de Compra (do Fluxo ou Novos)
-                  </Label>
-                  <p className="text-[11px] text-zinc-400">
-                    Adicione planos dos fluxos selecionados ou crie planos novos com valor promocional.
-                  </p>
-                </div>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="outline"
-                  onClick={() =>
-                    setFormPlans((prev) => [
-                      ...prev,
-                      { id: `fplan-${Date.now()}`, name: "Oferta VIP Desconto", price: 19.9 },
-                    ])
-                  }
-                  className="h-7 text-[11px] border-white/15"
-                >
-                  <Plus className="size-3 mr-1" /> Criar Novo Plano
-                </Button>
               </div>
 
-              {availableDialogPlans.length > 0 && (
-                <div className="flex flex-wrap gap-1.5">
-                  {availableDialogPlans.map((fp) => (
-                    <button
-                      key={fp.id}
-                      type="button"
-                      onClick={() =>
-                        setFormPlans((prev) => [
-                          ...prev,
-                          {
-                            id: `fp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                            name: fp.name,
-                            price: fp.price,
-                          },
-                        ])
-                      }
-                      className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] text-cyan-200 hover:bg-cyan-500/20 transition"
-                    >
-                      + {fp.name} (R$ {fp.price.toFixed(2).replace(".", ",")}) · {fp.flowName}
-                    </button>
-                  ))}
-                </div>
-              )}
+              <div className="rounded-xl border border-white/10 bg-black/40 p-3 text-[11px] text-zinc-400">
+                <p className="font-semibold text-white">Alcance Estimado</p>
+                <p className="text-lg font-black text-[#38BDF8] mt-0.5">
+                  {formSegment === "pix_generated"
+                    ? pendingRecoveryPix.length
+                    : formSegment === "bought"
+                    ? paidPayments.length
+                    : allLeads.length}{" "}
+                  <span className="text-xs font-normal text-zinc-400">leads</span>
+                </p>
+              </div>
+            </div>
 
-              {formPlans.length > 0 && (
-                <div className="space-y-2">
-                  {formPlans.map((fp) => (
-                    <div key={fp.id} className="grid gap-2 sm:grid-cols-[1fr_115px_32px] items-center">
+            {/* Conteúdo da Etapa Ativa */}
+            <div className="p-6 flex flex-col justify-between gap-5">
+              <div className="space-y-4">
+                <DialogHeader>
+                  <DialogTitle className="text-base font-bold text-white">
+                    {wizardStep === 1 && "1. Campanha e fluxo"}
+                    {wizardStep === 2 && "2. Público e segmentação"}
+                    {wizardStep === 3 && "3. Mensagem, Variantes A/B e Mídia"}
+                    {wizardStep === 4 && "4. Oferta, Planos e Order Bump"}
+                    {wizardStep === 5 && "5. Revisar e salvar campanha"}
+                  </DialogTitle>
+                  <DialogDescription className="text-xs text-zinc-400">
+                    {wizardStep === 1 && "Defina o nome da campanha, recorrência e quais fluxos participam."}
+                    {wizardStep === 2 && "Escolha o segmento e o período de entrada dos leads para disparo."}
+                    {wizardStep === 3 && "Escreva a copy principal, variantes de teste A/B e adicione mídia."}
+                    {wizardStep === 4 && "Selecione planos existentes do fluxo ou crie ofertas promocionais + Order Bump."}
+                    {wizardStep === 5 && "Confira todas as etapas antes de salvar e ativar sua campanha."}
+                  </DialogDescription>
+                </DialogHeader>
+
+                {/* ETAPA 1: CAMPANHA E FLUXO */}
+                {wizardStep === 1 && (
+                  <div className="space-y-4">
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between">
+                        <Label className="text-xs text-zinc-300 font-semibold">Nome da Campanha *</Label>
+                        <span className="text-[11px] font-mono text-zinc-500">{formName.length}/50</span>
+                      </div>
                       <Input
-                        value={fp.name}
-                        onChange={(e) =>
-                          setFormPlans((prev) =>
-                            prev.map((x) => (x.id === fp.id ? { ...x, name: e.target.value } : x)),
-                          )
-                        }
-                        placeholder="Nome do plano no botão"
-                        className="h-8 text-xs bg-black/50 border-white/10 text-white"
+                        maxLength={50}
+                        value={formName}
+                        onChange={(e) => setFormName(e.target.value)}
+                        placeholder="Ex: Recuperação PIX 15 Minutos"
+                        className="bg-black/50 border-white/10 text-white"
                       />
-                      <Input
-                        type="number"
-                        step="0.01"
-                        min="1"
-                        value={fp.price}
-                        onChange={(e) =>
-                          setFormPlans((prev) =>
-                            prev.map((x) => (x.id === fp.id ? { ...x, price: Number(e.target.value) } : x)),
-                          )
-                        }
-                        className="h-8 text-xs bg-black/50 border-white/10 text-white"
+                    </div>
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1.5">
+                        <Label className="text-xs text-zinc-300 font-semibold">Delay Inicial</Label>
+                        <Select
+                          value={formDelay}
+                          onValueChange={(val) => {
+                            setFormDelay(val);
+                            const labels: Record<string, string> = {
+                              "0.08": "5 minutos",
+                              "0.25": "15 minutos",
+                              "0.5": "30 minutos",
+                              "1": "1 hora",
+                              "2": "2 horas",
+                              "3": "3 horas",
+                              "6": "6 horas",
+                              "12": "12 horas",
+                              "24": "24 horas",
+                              "48": "48 horas",
+                            };
+                            setFormDelayLabel(labels[val] || `${val}h`);
+                          }}
+                        >
+                          <SelectTrigger className="bg-black/50 border-white/10 text-white">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="bg-zinc-900 border-white/10 text-white">
+                            <SelectItem value="0.08">5 minutos</SelectItem>
+                            <SelectItem value="0.25">15 minutos</SelectItem>
+                            <SelectItem value="0.5">30 minutos</SelectItem>
+                            <SelectItem value="1">1 hora</SelectItem>
+                            <SelectItem value="2">2 horas</SelectItem>
+                            <SelectItem value="3">3 horas</SelectItem>
+                            <SelectItem value="6">6 horas</SelectItem>
+                            <SelectItem value="12">12 horas</SelectItem>
+                            <SelectItem value="24">24 horas</SelectItem>
+                            <SelectItem value="48">48 horas</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+
+                      <div className="space-y-1.5">
+                        <Label className="text-xs text-zinc-300 font-semibold">Recorrência</Label>
+                        <Select
+                          value={formRecurrenceHours}
+                          onValueChange={(val) => {
+                            setFormRecurrenceHours(val);
+                            const found = RECURRENCE_OPTIONS.find((r) => r.value === val);
+                            setFormRecurrenceLabel(found?.label || `De ${val} em ${val} horas`);
+                          }}
+                        >
+                          <SelectTrigger className="bg-black/50 border-white/10 text-white">
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent className="bg-zinc-900 border-white/10 text-white">
+                            {RECURRENCE_OPTIONS.map((opt) => (
+                              <SelectItem key={opt.value} value={opt.value}>
+                                {opt.label}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-2 rounded-xl border border-[#1049B8]/30 bg-[#050508]/80 p-4">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <Label className="text-xs font-bold text-white flex items-center gap-1.5">
+                            <GitBranch className="size-3.5 text-[#38BDF8]" />
+                            Fluxos participantes * ({formSelectedFlowIds.length})
+                          </Label>
+                        </div>
+                        <Button
+                          type="button"
+                          variant="outline"
+                          size="sm"
+                          onClick={handleToggleAllFlowsInForm}
+                          className="border-white/10 text-[11px] h-7 px-2"
+                        >
+                          {formSelectedFlowIds.length === flows.length ? "Desmarcar Todos" : "Marcar Todos"}
+                        </Button>
+                      </div>
+
+                      {loadingFlows ? (
+                        <Skeleton className="h-20 w-full bg-zinc-900" />
+                      ) : flows.length === 0 ? (
+                        <p className="text-xs text-zinc-500 italic py-2">
+                          Nenhum fluxo encontrado. Crie um fluxo na aba Meus Fluxos.
+                        </p>
+                      ) : (
+                        <div className="grid gap-2 sm:grid-cols-2 max-h-44 overflow-y-auto pr-1">
+                          {flows.map((f) => {
+                            const isChecked = formSelectedFlowIds.includes(f.id);
+                            return (
+                              <div
+                                key={f.id}
+                                onClick={() => handleToggleFlowInForm(f.id)}
+                                className={`flex items-center gap-2.5 p-2 rounded-lg border cursor-pointer transition text-xs ${
+                                  isChecked
+                                    ? "bg-[#1049B8]/25 border-[#1049B8]/60 text-white"
+                                    : "bg-black/40 border-white/5 text-zinc-400 hover:border-white/15 hover:text-white"
+                                }`}
+                              >
+                                <Checkbox
+                                  checked={isChecked}
+                                  onCheckedChange={() => handleToggleFlowInForm(f.id)}
+                                />
+                                <div className="truncate">
+                                  <p className="font-semibold truncate">{f.name}</p>
+                                  <p className="text-[10px] text-zinc-500 truncate">
+                                    Bot: {(f.bots as any)?.name || "Sem bot"}
+                                  </p>
+                                </div>
+                              </div>
+                            );
+                          })}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* ETAPA 2: PÚBLICO (6 SEGMENTOS + PERÍODO + ALCANCE ESTIMADO) */}
+                {wizardStep === 2 && (
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <Label className="text-xs text-zinc-300 font-semibold">Período de entrada do lead</Label>
+                      <div className="flex flex-wrap gap-2">
+                        {AUDIENCE_PERIODS.map((p) => (
+                          <button
+                            key={p.id}
+                            type="button"
+                            onClick={() => setFormPeriod(p.id)}
+                            className={`rounded-lg px-3 py-1.5 text-xs font-semibold border transition ${
+                              formPeriod === p.id
+                                ? "bg-cyan-500/20 border-cyan-400 text-cyan-200"
+                                : "bg-black/40 border-white/10 text-zinc-400 hover:text-white"
+                            }`}
+                          >
+                            {p.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    <div className="space-y-2">
+                      <Label className="text-xs text-zinc-300 font-semibold">Segmentação de Público (6 grupos)</Label>
+                      <div className="grid gap-2.5 sm:grid-cols-2 lg:grid-cols-3">
+                        {AUDIENCE_SEGMENTS.map((seg) => (
+                          <button
+                            key={seg.id}
+                            type="button"
+                            onClick={() => {
+                              setFormSegment(seg.id);
+                              setFormTarget(seg.legacyTarget);
+                            }}
+                            className={`rounded-xl border p-3.5 text-left transition ${
+                              formSegment === seg.id
+                                ? "border-[#38BDF8] bg-[#1049B8]/25 text-white shadow-sm"
+                                : "border-white/10 bg-black/40 text-zinc-400 hover:border-white/25 hover:text-white"
+                            }`}
+                          >
+                            <p className="font-bold text-xs">{seg.label}</p>
+                            <p className="text-[11px] text-zinc-400 mt-1 leading-snug">{seg.desc}</p>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                {/* ETAPA 3: MENSAGEM + VARIANTES A/B + MÍDIA */}
+                {wizardStep === 3 && (
+                  <div className="space-y-4">
+                    <div className="space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Label className="text-xs text-zinc-300 font-semibold">
+                          Mensagem Principal * ({formMessage.length}/4096)
+                        </Label>
+                        <div className="flex flex-wrap gap-1">
+                          {["{nome}", "{plano}", "{saudacao}", "<code>{pix_copia_cola}</code>"].map((v) => (
+                            <button
+                              key={v}
+                              type="button"
+                              onClick={() => setFormMessage((m) => `${m} ${v}`)}
+                              className="text-[10px] bg-white/5 hover:bg-white/10 border border-white/10 px-1.5 py-0.5 rounded text-[#93C5FD]"
+                            >
+                              + {v.includes("pix") ? "PIX Copia e Cola" : v}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <Textarea
+                        rows={5}
+                        maxLength={4096}
+                        value={formMessage}
+                        onChange={(e) => setFormMessage(e.target.value)}
+                        placeholder="Escreva a mensagem de recuperação..."
+                        className="bg-black/50 border-white/10 text-white font-mono text-xs focus:border-[#38BDF8]"
                       />
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        onClick={() => setFormPlans((prev) => prev.filter((x) => x.id !== fp.id))}
-                        className="size-8 text-red-400 hover:text-red-300"
-                      >
-                        <Trash2 className="size-3.5" />
+                    </div>
+
+                    {/* Variantes A/B (Estilo SharkBot) */}
+                    <div className="space-y-2 rounded-xl border border-white/10 bg-black/40 p-3.5">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <Label className="text-xs font-semibold text-white">
+                            Variantes da Mensagem — Teste A/B ({formVariants.length})
+                          </Label>
+                          <p className="text-[11px] text-zinc-400">
+                            Adicione variações para alternar automaticamente entre os leads.
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          className="h-7 text-[11px] border-white/15"
+                          onClick={() => setFormVariants((prev) => [...prev, ""])}
+                        >
+                          <Plus className="size-3 mr-1" /> Adicionar Variante
+                        </Button>
+                      </div>
+                      {formVariants.map((variantText, idx) => (
+                        <div key={idx} className="space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="text-[11px] text-cyan-300 font-semibold">
+                              Variante #{idx + 2}
+                            </span>
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              className="h-6 text-[10px] text-red-400"
+                              onClick={() =>
+                                setFormVariants((prev) => prev.filter((_, i) => i !== idx))
+                              }
+                            >
+                              Remover
+                            </Button>
+                          </div>
+                          <Textarea
+                            rows={2}
+                            value={variantText}
+                            onChange={(e) =>
+                              setFormVariants((prev) =>
+                                prev.map((v, i) => (i === idx ? e.target.value : v)),
+                              )
+                            }
+                            placeholder="Texto alternativo para teste A/B..."
+                            className="bg-black/60 border-white/10 text-xs font-mono text-white"
+                          />
+                        </div>
+                      ))}
+                    </div>
+
+                    {/* Mídia Opcional */}
+                    <div className="space-y-2.5 rounded-xl border border-white/10 bg-black/40 p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <Label className="text-xs text-zinc-200 font-semibold">
+                          Mídia (Opcional — Foto ou Vídeo)
+                        </Label>
+                        <div className="flex items-center gap-2">
+                          <input
+                            ref={formMediaInputRef}
+                            type="file"
+                            accept="image/*,video/*"
+                            className="hidden"
+                            onChange={(e) => void handlePcMediaUpload(e.target.files?.[0], "form")}
+                          />
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={uploadingFormMedia}
+                            onClick={() => formMediaInputRef.current?.click()}
+                            className="h-7 text-[11px] border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
+                          >
+                            {uploadingFormMedia ? (
+                              <Loader2 className="size-3 animate-spin mr-1" />
+                            ) : (
+                              <Upload className="size-3 mr-1" />
+                            )}
+                            {uploadingFormMedia ? "Carregando..." : "Subir do PC"}
+                          </Button>
+                          {formMediaUrl && (
+                            <Button
+                              type="button"
+                              size="sm"
+                              variant="ghost"
+                              onClick={() => setFormMediaUrl("")}
+                              className="h-7 text-[11px] text-red-400"
+                            >
+                              Remover
+                            </Button>
+                          )}
+                        </div>
+                      </div>
+                      {formMediaUrl && (
+                        <div className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-black/50 p-2">
+                          {formMediaKind === "video" ? (
+                            <video src={formMediaUrl} className="size-12 rounded object-cover bg-black" />
+                          ) : (
+                            <img src={formMediaUrl} alt="Prévia" className="size-12 rounded object-cover bg-black" />
+                          )}
+                          <p className="text-xs text-emerald-400 font-semibold">
+                            Mídia pronta ({formMediaKind === "video" ? "Vídeo" : "Imagem"})
+                          </p>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* ETAPA 4: OFERTA, PLANOS E ORDER BUMP */}
+                {wizardStep === 4 && (
+                  <div className="space-y-4">
+                    <div className="space-y-3 rounded-xl border border-white/10 bg-black/40 p-3.5">
+                      <div className="flex flex-wrap items-center justify-between gap-2">
+                        <div>
+                          <Label className="text-xs text-zinc-200 font-semibold">
+                            Planos & Botões de Compra (do Fluxo ou Novos)
+                          </Label>
+                          <p className="text-[11px] text-zinc-400">
+                            Clique em um plano do fluxo para importar com preço editável ou crie um novo plano.
+                          </p>
+                        </div>
+                        <Button
+                          type="button"
+                          size="sm"
+                          variant="outline"
+                          onClick={() =>
+                            setFormPlans((prev) => [
+                              ...prev,
+                              { id: `fplan-${Date.now()}`, name: "Oferta VIP Desconto", price: 19.9 },
+                            ])
+                          }
+                          className="h-7 text-[11px] border-white/15"
+                        >
+                          <Plus className="size-3 mr-1" /> Criar Novo Plano
+                        </Button>
+                      </div>
+
+                      {availableDialogPlans.length > 0 && (
+                        <div className="flex flex-wrap gap-1.5">
+                          {availableDialogPlans.map((fp) => (
+                            <button
+                              key={fp.id}
+                              type="button"
+                              onClick={() =>
+                                setFormPlans((prev) => [
+                                  ...prev,
+                                  {
+                                    id: `fp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                    name: fp.name,
+                                    price: fp.price,
+                                  },
+                                ])
+                              }
+                              className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] text-cyan-200 hover:bg-cyan-500/20 transition"
+                            >
+                              + {fp.name} (R$ {fp.price.toFixed(2).replace(".", ",")}) · {fp.flowName}
+                            </button>
+                          ))}
+                        </div>
+                      )}
+
+                      {formPlans.length > 0 && (
+                        <div className="space-y-2">
+                          {formPlans.map((fp) => (
+                            <div key={fp.id} className="grid gap-2 sm:grid-cols-[1fr_115px_32px] items-center">
+                              <Input
+                                value={fp.name}
+                                onChange={(e) =>
+                                  setFormPlans((prev) =>
+                                    prev.map((x) => (x.id === fp.id ? { ...x, name: e.target.value } : x)),
+                                  )
+                                }
+                                placeholder="Nome do plano no botão"
+                                className="h-8 text-xs bg-black/50 border-white/10 text-white"
+                              />
+                              <Input
+                                type="number"
+                                step="0.01"
+                                min="1"
+                                value={fp.price}
+                                onChange={(e) =>
+                                  setFormPlans((prev) =>
+                                    prev.map((x) => (x.id === fp.id ? { ...x, price: Number(e.target.value) } : x)),
+                                  )
+                                }
+                                className="h-8 text-xs bg-black/50 border-white/10 text-white"
+                              />
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                onClick={() => setFormPlans((prev) => prev.filter((x) => x.id !== fp.id))}
+                                className="size-8 text-red-400 hover:text-red-300"
+                              >
+                                <Trash2 className="size-3.5" />
+                              </Button>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+
+                    {/* Order Bump do Remarketing (Estilo SharkBot) */}
+                    <div className="rounded-xl border border-amber-500/30 bg-amber-950/10 p-4 space-y-3">
+                      <div className="flex items-center justify-between">
+                        <div>
+                          <p className="text-xs font-bold text-amber-200">Order Bump do Remarketing (Opcional)</p>
+                          <p className="text-[11px] text-zinc-400">
+                            Substitui o order bump padrão do fluxo especificamente para quem comprar por esta campanha.
+                          </p>
+                        </div>
+                        <Switch checked={formOrderBumpEnabled} onCheckedChange={setFormOrderBumpEnabled} />
+                      </div>
+                      {formOrderBumpEnabled && (
+                        <div className="grid gap-3 sm:grid-cols-2">
+                          <div className="space-y-1">
+                            <Label className="text-[11px] text-zinc-300">Nome do Order Bump</Label>
+                            <Input
+                              value={formOrderBumpTitle}
+                              onChange={(e) => setFormOrderBumpTitle(e.target.value)}
+                              placeholder="Ex: Pack Bônus VIP Extra"
+                              className="h-8 text-xs bg-black/50 border-white/10 text-white"
+                            />
+                          </div>
+                          <div className="space-y-1">
+                            <Label className="text-[11px] text-zinc-300">Preço Adicional (R$)</Label>
+                            <Input
+                              type="number"
+                              step="0.01"
+                              value={formOrderBumpPrice}
+                              onChange={(e) => setFormOrderBumpPrice(e.target.value)}
+                              placeholder="9.90"
+                              className="h-8 text-xs bg-black/50 border-white/10 text-white"
+                            />
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                )}
+
+                {/* ETAPA 5: REVISAR E SALVAR */}
+                {wizardStep === 5 && (
+                  <div className="space-y-3">
+                    <div className="rounded-xl border border-white/10 bg-black/40 p-3.5 flex items-center justify-between">
+                      <div className="text-xs">
+                        <p className="font-bold text-white">1. Campanha & Fluxos</p>
+                        <p className="text-zinc-400">
+                          {formName || "(Sem nome)"} · {formSelectedFlowIds.length} fluxo(s) · {formDelayLabel} · {formRecurrenceLabel}
+                        </p>
+                      </div>
+                      <Button size="sm" variant="ghost" className="text-xs text-cyan-400" onClick={() => setWizardStep(1)}>
+                        Editar
                       </Button>
                     </div>
-                  ))}
-                </div>
-              )}
 
-              {formPlans.length === 0 && (
-                <div className="grid gap-3 sm:grid-cols-2">
-                  <div className="space-y-1.5">
-                    <Label className="text-[11px] text-zinc-400">Oferta Especial Única (Opcional)</Label>
-                    <Input
-                      value={formOfferName}
-                      onChange={(e) => setFormOfferName(e.target.value)}
-                      placeholder="Ex: Acesso Vitalício com Desconto"
-                      className="bg-black/50 border-white/10 text-white text-xs h-8"
-                    />
-                  </div>
-                  <div className="space-y-1.5">
-                    <Label className="text-[11px] text-zinc-400">Preço com Desconto (R$)</Label>
-                    <Input
-                      type="number"
-                      step="0.01"
-                      value={formDiscountPrice}
-                      onChange={(e) => setFormDiscountPrice(e.target.value)}
-                      placeholder="19.90"
-                      className="bg-black/50 border-white/10 text-white text-xs h-8"
-                    />
-                  </div>
-                </div>
-              )}
-            </div>
+                    <div className="rounded-xl border border-white/10 bg-black/40 p-3.5 flex items-center justify-between">
+                      <div className="text-xs">
+                        <p className="font-bold text-white">2. Público</p>
+                        <p className="text-zinc-400">
+                          {AUDIENCE_SEGMENTS.find((s) => s.id === formSegment)?.label} · Período:{" "}
+                          {AUDIENCE_PERIODS.find((p) => p.id === formPeriod)?.label}
+                        </p>
+                      </div>
+                      <Button size="sm" variant="ghost" className="text-xs text-cyan-400" onClick={() => setWizardStep(2)}>
+                        Editar
+                      </Button>
+                    </div>
 
-            {/* MÍDIA DIRETA DO PC OU URL */}
-            <div className="space-y-3 rounded-xl border border-white/10 bg-black/40 p-3.5">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <Label className="text-xs text-zinc-200 font-semibold">
-                  Mídia do Remarketing (Subir do PC ou URL — Opcional)
-                </Label>
-                <div className="flex items-center gap-2">
-                  <input
-                    ref={formMediaInputRef}
-                    type="file"
-                    accept="image/*,video/*"
-                    className="hidden"
-                    onChange={(e) => void handlePcMediaUpload(e.target.files?.[0], "form")}
-                  />
-                  <Button
-                    type="button"
-                    size="sm"
-                    variant="outline"
-                    disabled={uploadingFormMedia}
-                    onClick={() => formMediaInputRef.current?.click()}
-                    className="h-7 text-[11px] border-cyan-500/40 bg-cyan-500/10 text-cyan-300 hover:bg-cyan-500/20"
-                  >
-                    {uploadingFormMedia ? (
-                      <Loader2 className="size-3 animate-spin mr-1" />
-                    ) : (
-                      <Upload className="size-3 mr-1" />
-                    )}
-                    {uploadingFormMedia ? "Carregando..." : "Subir do PC"}
-                  </Button>
-                  {formMediaUrl && (
+                    <div className="rounded-xl border border-white/10 bg-black/40 p-3.5 flex items-center justify-between">
+                      <div className="text-xs min-w-0 pr-3">
+                        <p className="font-bold text-white">3. Mensagem & Mídia</p>
+                        <p className="text-zinc-400 truncate">{formMessage || "(Vazia)"}</p>
+                        <p className="text-[11px] text-zinc-500">
+                          {formVariants.filter((v) => v.trim()).length} variante(s) A/B · {formMediaUrl ? "Com mídia" : "Sem mídia"}
+                        </p>
+                      </div>
+                      <Button size="sm" variant="ghost" className="text-xs text-cyan-400 shrink-0" onClick={() => setWizardStep(3)}>
+                        Editar
+                      </Button>
+                    </div>
+
+                    <div className="rounded-xl border border-white/10 bg-black/40 p-3.5 flex items-center justify-between">
+                      <div className="text-xs">
+                        <p className="font-bold text-white">4. Oferta & Order Bump</p>
+                        <p className="text-zinc-400">
+                          {formPlans.length} plano(s) configurado(s) · Order Bump:{" "}
+                          {formOrderBumpEnabled ? `${formOrderBumpTitle || "Ativo"} (R$ ${formOrderBumpPrice || "0"})` : "Desativado"}
+                        </p>
+                      </div>
+                      <Button size="sm" variant="ghost" className="text-xs text-cyan-400" onClick={() => setWizardStep(4)}>
+                        Editar
+                      </Button>
+                    </div>
+                  </div>
+                )}
+              </div>
+
+              <DialogFooter className="flex items-center justify-between gap-2 border-t border-white/10 pt-4">
+                <div>
+                  {wizardStep > 1 ? (
                     <Button
                       type="button"
-                      size="sm"
-                      variant="ghost"
-                      onClick={() => setFormMediaUrl("")}
-                      className="h-7 text-[11px] text-red-400"
+                      variant="outline"
+                      onClick={() => setWizardStep((s) => (s > 1 ? ((s - 1) as any) : s))}
+                      className="border-white/15"
                     >
-                      Remover
+                      <ChevronLeft className="size-4 mr-1" /> Voltar
+                    </Button>
+                  ) : (
+                    <Button
+                      type="button"
+                      variant="ghost"
+                      onClick={() => setIsDialogOpen(false)}
+                      className="text-zinc-400 hover:text-white"
+                    >
+                      Cancelar
                     </Button>
                   )}
                 </div>
-              </div>
 
-              {formMediaUrl && (
-                <div className="flex items-center gap-2.5 rounded-lg border border-white/10 bg-black/50 p-2">
-                  {formMediaKind === "video" ? (
-                    <video src={formMediaUrl} className="size-12 rounded object-cover bg-black" />
+                <div className="flex items-center gap-2">
+                  {wizardStep < 5 ? (
+                    <Button
+                      type="button"
+                      onClick={() => setWizardStep((s) => (s < 5 ? ((s + 1) as any) : s))}
+                      className="bg-gradient-to-r from-[#1049B8] to-[#38BDF8] text-white font-bold"
+                    >
+                      Próximo <ChevronRight className="size-4 ml-1" />
+                    </Button>
                   ) : (
-                    <img src={formMediaUrl} alt="Prévia" className="size-12 rounded object-cover bg-black" />
+                    <Button
+                      type="button"
+                      onClick={handleSaveCampaign}
+                      className="bg-gradient-to-r from-emerald-500 to-cyan-500 text-zinc-950 font-black"
+                    >
+                      {editingCampaignId ? "Salvar Alterações" : "Criar Campanha"}
+                    </Button>
                   )}
-                  <div className="min-w-0 flex-1 text-[11px]">
-                    <p className="font-semibold text-emerald-400">
-                      Mídia pronta ({formMediaKind === "video" ? "Vídeo" : "Imagem"})
-                    </p>
-                    <p className="text-zinc-400 truncate">
-                      {formMediaUrl.startsWith("data:") ? "Arquivo selecionado do PC" : formMediaUrl}
-                    </p>
-                  </div>
                 </div>
-              )}
-
-              <div className="grid gap-3 sm:grid-cols-2">
-                <div className="space-y-1">
-                  <Label className="text-[11px] text-zinc-400">URL / file_id manual (Opcional)</Label>
-                  <Input
-                    value={formMediaUrl.startsWith("data:") ? "" : formMediaUrl}
-                    onChange={(e) => setFormMediaUrl(e.target.value)}
-                    placeholder="https://... ou file_id"
-                    className="bg-black/50 border-white/10 text-white text-xs h-8"
-                  />
-                </div>
-                <div className="space-y-1">
-                  <Label className="text-[11px] text-zinc-400">Tipo da Mídia</Label>
-                  <Select
-                    value={formMediaKind}
-                    onValueChange={(val: "image" | "video") => setFormMediaKind(val)}
-                  >
-                    <SelectTrigger className="bg-black/50 border-white/10 text-white text-xs h-8">
-                      <SelectValue />
-                    </SelectTrigger>
-                    <SelectContent className="bg-zinc-900 border-white/10 text-white">
-                      <SelectItem value="image">Imagem / Foto</SelectItem>
-                      <SelectItem value="video">Vídeo</SelectItem>
-                    </SelectContent>
-                  </Select>
-                </div>
-              </div>
+              </DialogFooter>
             </div>
           </div>
-
-          <DialogFooter className="gap-2 sm:gap-0">
-            <Button
-              type="button"
-              variant="ghost"
-              onClick={() => setIsDialogOpen(false)}
-              className="text-zinc-400 hover:text-white"
-            >
-              Cancelar
-            </Button>
-            <Button
-              type="button"
-              onClick={handleSaveCampaign}
-              className="bg-gradient-to-r from-[#1049B8] to-[#38BDF8] hover:from-[#0B3B99] hover:to-[#0284C7] text-white font-bold"
-            >
-              {editingCampaignId ? "Salvar Alterações" : "Criar Campanha"}
-            </Button>
-          </DialogFooter>
         </DialogContent>
       </Dialog>
     </div>

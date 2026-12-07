@@ -101,8 +101,9 @@ function FlowsPage() {
   const [description, setDescription] = useState("");
   const [botId, setBotId] = useState("");
   const [modeChoice, setModeChoice] = useState<"simple" | "n8n" | "ia">("simple");
+  const [n8nWebhookUrl, setN8nWebhookUrl] = useState("");
 
-  const [filter, setFilter] = useState<"live" | "archived">("live");
+  const [filter, setFilter] = useState<"live" | "standard" | "n8n" | "archived">("live");
 
   const [importOpen, setImportOpen] = useState(false);
   const [importBotId, setImportBotId] = useState("");
@@ -157,8 +158,16 @@ function FlowsPage() {
       const { data: userData } = await supabase.auth.getUser();
       if (!userData.user) throw new Error("Sessão expirada");
       const targetMode: FlowMode = modeChoice === "n8n" ? "advanced" : "simple";
-      const baseCfg = defaultAdvancedConfig();
+      const baseCfg: any = defaultAdvancedConfig();
       baseCfg.bots.linkedBots = [parsed.botId];
+      if (modeChoice === "n8n") {
+        baseCfg.n8n = {
+          enabled: Boolean(n8nWebhookUrl.trim()),
+          webhookUrl: n8nWebhookUrl.trim(),
+          secretHeader: "",
+          events: ["start", "pix_generated", "payment_approved"],
+        };
+      }
       const { data: flow, error } = await supabase
         .from("flows")
         .insert({
@@ -181,6 +190,7 @@ function FlowsPage() {
       setOpen(false);
       setName("");
       setDescription("");
+      setN8nWebhookUrl("");
       qc.invalidateQueries({ queryKey: ["flows-overview"] });
       if (!res?.flowId) return;
       if (res.targetMode === "advanced") {
@@ -305,24 +315,34 @@ function FlowsPage() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const flows = (data?.flows ?? []).filter((f) =>
-    filter === "archived" ? f.status === "archived" : f.status !== "archived",
-  );
+  const allFlows = data?.flows ?? [];
+  const liveFlows = allFlows.filter((f) => f.status !== "archived");
+  const standardCount = liveFlows.filter((f) => f.mode === "simple").length;
+  const n8nCount = liveFlows.filter((f) => f.mode === "advanced").length;
+  const linkedCount = liveFlows.filter((f) => Boolean(f.bot_id)).length;
+
+  const flows = allFlows.filter((f) => {
+    if (filter === "archived") return f.status === "archived";
+    if (f.status === "archived") return false;
+    if (filter === "standard") return f.mode === "simple";
+    if (filter === "n8n") return f.mode === "advanced";
+    return true;
+  });
 
   const metrics = [
-    { label: "Total de fluxos", value: String(data?.flows.length ?? 0), icon: Workflow },
-    { label: "Total de leads", value: String(data?.leads.length ?? 0), icon: Users },
+    { label: "Vinculados", value: String(linkedCount), icon: Workflow },
+    { label: "Fluxos Padrão", value: String(standardCount), icon: LayoutList },
+    { label: "Fluxos n8n", value: String(n8nCount), icon: Sparkles },
+    { label: "Total de Leads", value: String(data?.leads.length ?? 0), icon: Users },
     { label: "Conversões", value: String(data?.conversions ?? 0), icon: Target },
     { label: "Receita", value: formatBRL(data?.revenue ?? 0), icon: Wallet },
-    { label: "Assinantes", value: String(data?.subscribers ?? 0), icon: Repeat },
-    { label: "Receita recorrente", value: formatBRL(data?.mrr ?? 0), icon: TrendingUp },
   ];
 
   return (
     <div>
       <PageHeader
-        title="Fluxos"
-        description="Modo simples para começar rápido ou modo avançado com editor visual. Exporte, importe e compartilhe."
+        title="Meus Fluxos"
+        description="Gerencie seus Fluxos Padrão (funil completo de 13 seções) e Fluxos n8n (Webhook + Canvas Visual)."
         action={
           <div className="flex flex-wrap gap-2">
             <Button variant="secondary" asChild>
@@ -331,10 +351,10 @@ function FlowsPage() {
               </Link>
             </Button>
             <Button variant="secondary" onClick={() => setImportOpen(true)} disabled={(bots?.length ?? 0) === 0}>
-              <Upload /> Importar
+              <Upload /> Importar Fluxo
             </Button>
             <Button onClick={() => setOpen(true)} disabled={(bots?.length ?? 0) === 0}>
-              <Plus /> Criar fluxo
+              <Plus /> Criar Fluxo ({liveFlows.length}/50)
             </Button>
           </div>
         }
@@ -356,9 +376,23 @@ function FlowsPage() {
         ))}
       </div>
 
-      <div className="mt-6 flex items-center gap-2">
+      <div className="mt-6 flex flex-wrap items-center gap-2">
         <Button variant={filter === "live" ? "default" : "secondary"} size="sm" onClick={() => setFilter("live")}>
-          Ativos e rascunhos
+          Todos ({liveFlows.length})
+        </Button>
+        <Button
+          variant={filter === "standard" ? "default" : "secondary"}
+          size="sm"
+          onClick={() => setFilter("standard")}
+        >
+          Fluxo Padrão ({standardCount})
+        </Button>
+        <Button
+          variant={filter === "n8n" ? "default" : "secondary"}
+          size="sm"
+          onClick={() => setFilter("n8n")}
+        >
+          Fluxos n8n ({n8nCount})
         </Button>
         <Button
           variant={filter === "archived" ? "default" : "secondary"}
@@ -410,7 +444,7 @@ function FlowsPage() {
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         <Badge variant={statusVariant[flow.status]}>{statusLabels[flow.status]}</Badge>
                         <Badge variant={flow.mode === "simple" ? "secondary" : "outline"} className="text-[10px]">
-                          {flow.mode === "simple" ? "Básico · 13 Seções" : "Fluxo n8n"}
+                          {flow.mode === "simple" ? "Fluxo Padrão" : "Fluxo n8n"}
                         </Badge>
                       </div>
                     </div>
@@ -447,24 +481,36 @@ function FlowsPage() {
                   </div>
 
                   <div className="mt-4 flex flex-wrap items-center gap-2 pt-3 border-t border-white/5">
-                    <Button
-                      asChild
-                      size="sm"
-                      className="bg-gradient-to-r from-[#1049B8] to-[#38BDF8] text-white font-bold"
-                    >
-                      <Link to="/app/flows/$flowId/simple" params={{ flowId: flow.id }}>
-                        <LayoutList className="size-3.5 mr-1" /> Editar Fluxo
-                      </Link>
-                    </Button>
+                    {flow.mode === "advanced" ? (
+                      <Button
+                        asChild
+                        size="sm"
+                        className="bg-gradient-to-r from-violet-600 to-cyan-500 text-white font-bold"
+                      >
+                        <Link to="/app/flows/$flowId" params={{ flowId: flow.id }}>
+                          <PencilLine className="size-3.5 mr-1" /> Editar Fluxo n8n
+                        </Link>
+                      </Button>
+                    ) : (
+                      <Button
+                        asChild
+                        size="sm"
+                        className="bg-gradient-to-r from-[#1049B8] to-[#38BDF8] text-white font-bold"
+                      >
+                        <Link to="/app/flows/$flowId/simple" params={{ flowId: flow.id }}>
+                          <LayoutList className="size-3.5 mr-1" /> Editar Fluxo
+                        </Link>
+                      </Button>
+                    )}
                     <Button asChild size="sm" variant="outline" className="border-white/10">
                       <Link to="/app/remarketing">
                         <Clock className="size-3.5 mr-1 text-amber-400" /> Remarketing
                       </Link>
                     </Button>
-                    {flow.mode !== "simple" ? (
+                    {flow.mode === "advanced" ? (
                       <Button asChild size="sm" variant="secondary">
-                        <Link to="/app/flows/$flowId" params={{ flowId: flow.id }}>
-                          <PencilLine /> Canvas
+                        <Link to="/app/flows/$flowId/simple" params={{ flowId: flow.id }}>
+                          <LayoutList className="size-3.5 mr-1" /> Config Padrão
                         </Link>
                       </Button>
                     ) : null}
@@ -577,18 +623,18 @@ function FlowsPage() {
                   [
                     {
                       id: "simple",
-                      title: "Básico",
-                      desc: "Editor completo de 13 seções: planos, copy, downsells e PIX.",
+                      title: "Fluxo Padrão",
+                      desc: "Funil completo de 13 seções: boas-vindas, planos, upsell, downsell, order bump e PIX.",
                     },
                     {
                       id: "n8n",
                       title: "Fluxo n8n",
-                      desc: "Canvas visual por nós e conexões personalizadas.",
+                      desc: "Integração via Webhook n8n + canvas visual por nós para automações externas.",
                     },
                     {
                       id: "ia",
                       title: "Modo IA",
-                      desc: "Funil rápido pré-configurado para atendimento e conversão.",
+                      desc: "Funil conversacional pré-configurado para atendimento rápido e conversão.",
                     },
                   ] as const
                 ).map((m) => (
@@ -607,6 +653,20 @@ function FlowsPage() {
                   </button>
                 ))}
               </div>
+              {modeChoice === "n8n" && (
+                <div className="mt-3 space-y-1.5 rounded-xl border border-violet-500/30 bg-violet-950/20 p-3">
+                  <Label htmlFor="n8n-create-url" className="text-xs text-violet-200">
+                    Webhook URL do n8n (opcional — pode configurar depois)
+                  </Label>
+                  <Input
+                    id="n8n-create-url"
+                    value={n8nWebhookUrl}
+                    onChange={(e) => setN8nWebhookUrl(e.target.value)}
+                    placeholder="https://seu-n8n.dominio.com/webhook/cashbot"
+                    className="bg-black/60 border-white/10 font-mono text-xs"
+                  />
+                </div>
+              )}
             </div>
 
             <div className="space-y-2">

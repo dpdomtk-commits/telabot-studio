@@ -8,7 +8,6 @@ import {
   CreditCard,
   Wallet,
   Network,
-  Link2,
   Settings,
   Clock,
   Store,
@@ -41,7 +40,6 @@ type SidebarNavItem = {
     | "/app/flows"
     | "/app/leads"
     | "/app/remarketing"
-    | "/app/redirects"
     | "/app/media"
     | "/app/marketplace"
     | "/app/settings";
@@ -66,7 +64,6 @@ const automationItems: readonly SidebarNavItem[] = [
     icon: Clock,
     badge: "HOT",
   },
-  { title: "Redirecionadores", subtitle: "Links e rastreio", url: "/app/redirects", icon: Link2 },
   { title: "Mídias & Cache", subtitle: "Biblioteca file_id", url: "/app/media", icon: ImageIcon },
   { title: "Marketplace", subtitle: "Templates prontos", url: "/app/marketplace", icon: Store },
 ];
@@ -131,7 +128,7 @@ export function AppSidebar({ isAdmin }: { isAdmin: boolean }) {
       <SidebarHeader className="px-3 py-4 border-b border-white/5">
         <Link to="/app/dashboard" className="flex items-center gap-2.5 truncate font-serif text-base font-bold">
           <img
-            src="/cashbot-emblem.png?v=4"
+            src="/cashbot-emblem.png?v=5"
             alt="CASH BOT"
             className="size-10 shrink-0 rounded-full object-cover drop-shadow-[0_0_10px_rgba(6,182,212,0.35)]"
           />

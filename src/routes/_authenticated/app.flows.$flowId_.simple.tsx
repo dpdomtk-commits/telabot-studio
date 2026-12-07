@@ -1074,99 +1074,6 @@ export function AdvancedFlowEditorPage() {
                       />
                     </div>
                   </div>
-
-                  {/* Botões Redirect (até 3) */}
-                  <div className="rounded-xl border border-white/10 bg-black/40 p-4 space-y-3">
-                    <div className="flex items-center justify-between">
-                      <div>
-                        <p className="text-xs font-bold text-white">
-                          Botões Redirect Externos ({config.welcome.redirectButtons?.length ?? 0}/3)
-                        </p>
-                        <p className="text-[11px] text-zinc-400">
-                          Links externos para canal de prévias, suporte ou checkout mundial.
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        disabled={(config.welcome.redirectButtons?.length ?? 0) >= 3}
-                        onClick={() => {
-                          const current = config.welcome.redirectButtons ?? [];
-                          if (current.length >= 3) return;
-                          setConfig({
-                            ...config,
-                            welcome: {
-                              ...config.welcome,
-                              redirectButtons: [
-                                ...current,
-                                {
-                                  id: `redir-${Date.now()}`,
-                                  label: "📺 Ver Prévias",
-                                  url: "https://t.me/",
-                                  active: true,
-                                },
-                              ],
-                            },
-                          });
-                        }}
-                        className="h-7 text-xs border-white/10"
-                      >
-                        <Plus className="size-3 mr-1" /> Adicionar ({config.welcome.redirectButtons?.length ?? 0}/3)
-                      </Button>
-                    </div>
-
-                    {(config.welcome.redirectButtons ?? []).map((btn) => (
-                      <div
-                        key={btn.id}
-                        className="grid gap-2 sm:grid-cols-[auto_1fr_1.4fr_auto] items-center rounded-lg border border-white/10 bg-black/50 p-2.5"
-                      >
-                        <Switch
-                          checked={btn.active}
-                          onCheckedChange={(checked) => {
-                            const updated = (config.welcome.redirectButtons ?? []).map((b) =>
-                              b.id === btn.id ? { ...b, active: checked } : b,
-                            );
-                            setConfig({ ...config, welcome: { ...config.welcome, redirectButtons: updated } });
-                          }}
-                        />
-                        <Input
-                          value={btn.label}
-                          onChange={(e) => {
-                            const updated = (config.welcome.redirectButtons ?? []).map((b) =>
-                              b.id === btn.id ? { ...b, label: e.target.value } : b,
-                            );
-                            setConfig({ ...config, welcome: { ...config.welcome, redirectButtons: updated } });
-                          }}
-                          placeholder="📺 Ver Prévias"
-                          className="h-8 text-xs bg-black/60 border-white/10"
-                        />
-                        <Input
-                          value={btn.url}
-                          onChange={(e) => {
-                            const updated = (config.welcome.redirectButtons ?? []).map((b) =>
-                              b.id === btn.id ? { ...b, url: e.target.value } : b,
-                            );
-                            setConfig({ ...config, welcome: { ...config.welcome, redirectButtons: updated } });
-                          }}
-                          placeholder="https://t.me/+..."
-                          className="h-8 text-xs font-mono bg-black/60 border-white/10"
-                        />
-                        <Button
-                          type="button"
-                          size="icon"
-                          variant="ghost"
-                          className="size-7 text-zinc-400 hover:text-red-400"
-                          onClick={() => {
-                            const updated = (config.welcome.redirectButtons ?? []).filter((b) => b.id !== btn.id);
-                            setConfig({ ...config, welcome: { ...config.welcome, redirectButtons: updated } });
-                          }}
-                        >
-                          <Trash2 className="size-3.5" />
-                        </Button>
-                      </div>
-                    ))}
-                  </div>
                 </div>
 
                 {/* Live Preview no estilo Telegram */}
@@ -1796,12 +1703,6 @@ export function AdvancedFlowEditorPage() {
                               </div>
                             );
                           })}
-
-                          {/* Botão de Redirecionamento Mundial */}
-                          <div className="w-full py-3 px-4 rounded-xl text-center text-sm font-bold shadow-md bg-[#b95d52] hover:bg-[#a64e43] text-white cursor-pointer flex items-center justify-center gap-2">
-                            <span>PAGAMENTOS MUNDIAIS 🇺🇸 🇬🇧 🇪🇺</span>
-                            <span className="text-xs">↗</span>
-                          </div>
                         </>
                       ) : (
                         <>
@@ -1836,12 +1737,12 @@ export function AdvancedFlowEditorPage() {
 
                     <div className="rounded-xl border border-cyan-500/20 bg-cyan-950/20 p-3 text-[11px] text-cyan-300/90 space-y-1">
                       <p className="font-bold flex items-center gap-1">
-                        <Sparkles className="size-3.5" /> {previewCurrency === "BRL" ? "PIX Dinâmico Instantâneo:" : "Checkout Stripe Integrado:"}
+                        <Sparkles className="size-3.5" /> {previewCurrency === "BRL" ? "PIX Dinâmico Instantâneo:" : "Checkout Internacional Integrado:"}
                       </p>
                       <p>
                         {previewCurrency === "BRL"
                           ? "O lead escolhe o plano clicando no botão. O PIX será gerado com o nome e valor exatos do plano escolhido."
-                          : "O lead internacional recebe o link direto com cartão de crédito, Apple Pay e Google Pay na moeda selecionada via Stripe."}
+                          : "O lead internacional recebe o link seguro com cartão de crédito, Apple Pay e Google Pay na moeda selecionada."}
                       </p>
                     </div>
                   </div>
@@ -1997,8 +1898,60 @@ export function AdvancedFlowEditorPage() {
                         }}
                       />
                     </div>
-                    <div className="flex items-center gap-2">
-                      <Badge variant="outline" className="text-xs">Imediato após compra</Badge>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <select
+                        className="rounded-md border border-white/10 bg-zinc-900 px-2 py-1 text-xs text-zinc-200"
+                        value={`${seq.delayValue}:${seq.delayUnit}`}
+                        onChange={(e) => {
+                          const [valStr, unit] = e.target.value.split(":");
+                          const updated = config.upsell.sequences.map((s) =>
+                            s.id === seq.id
+                              ? { ...s, delayValue: Number(valStr) || 0, delayUnit: (unit || "minutes") as any }
+                              : s,
+                          );
+                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                        }}
+                      >
+                        <option value="0:minutes">⚡ Enviar: Imediato</option>
+                        <option value="1:minutes">⏱️ Enviar: 1 minuto</option>
+                        <option value="3:minutes">⏱️ Enviar: 3 minutos</option>
+                        <option value="5:minutes">⏱️ Enviar: 5 minutos</option>
+                        <option value="10:minutes">⏱️ Enviar: 10 minutos</option>
+                        <option value="15:minutes">⏱️ Enviar: 15 minutos</option>
+                        <option value="30:minutes">⏱️ Enviar: 30 minutos</option>
+                        <option value="1:hours">⏱️ Enviar: 1 hora</option>
+                        <option value="24:hours">⏱️ Enviar: 24 horas</option>
+                      </select>
+                      <select
+                        className="rounded-md border border-cyan-500/30 bg-cyan-950/30 px-2 py-1 text-xs text-cyan-200"
+                        value={seq.discountType === "percent" ? String(seq.discountValue || 0) : "0"}
+                        onChange={(e) => {
+                          const pct = Number(e.target.value) || 0;
+                          const updated = config.upsell.sequences.map((s) =>
+                            s.id === seq.id
+                              ? {
+                                  ...s,
+                                  discountType: (pct > 0 ? "percent" : "none") as "percent" | "none",
+                                  discountValue: pct,
+                                  plans: (s.plans || []).map((p) => {
+                                    const orig = Number(p.originalPrice || p.discountPrice) || 0;
+                                    const nextDisc =
+                                      pct > 0 ? Number((orig * (1 - pct / 100)).toFixed(2)) : orig;
+                                    return { ...p, originalPrice: orig, discountPrice: nextDisc };
+                                  }),
+                                }
+                              : s,
+                          );
+                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                        }}
+                      >
+                        <option value="0">Sem Desconto</option>
+                        <option value="10">Desconto: 10% OFF</option>
+                        <option value="20">Desconto: 20% OFF</option>
+                        <option value="30">Desconto: 30% OFF</option>
+                        <option value="40">Desconto: 40% OFF</option>
+                        <option value="50">Desconto: 50% OFF</option>
+                      </select>
                       <Button
                         type="button"
                         size="icon"
@@ -2095,7 +2048,26 @@ export function AdvancedFlowEditorPage() {
                   </div>
 
                   <div className="space-y-2">
-                    <Label className="text-xs">Mensagem do Upsell *</Label>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <Label className="text-xs">Mensagem do Upsell *</Label>
+                      <div className="flex flex-wrap gap-1">
+                        {["{nome}", "{plano}", "{saudacao}", "{uf}"].map((v) => (
+                          <button
+                            key={v}
+                            type="button"
+                            onClick={() => {
+                              const updated = config.upsell.sequences.map((s) =>
+                                s.id === seq.id ? { ...s, message: `${s.message} ${v}`.trim() } : s,
+                              );
+                              setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                            }}
+                            className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-cyan-300 hover:bg-white/10"
+                          >
+                            +{v}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
                     <Textarea
                       rows={4}
                       value={seq.message}
@@ -2186,36 +2158,41 @@ export function AdvancedFlowEditorPage() {
 
                     {config.plans.items.length > 0 && (
                       <div className="flex flex-wrap gap-1.5">
-                        {config.plans.items.map((flowPlan) => (
-                          <button
-                            key={flowPlan.id}
-                            type="button"
-                            onClick={() => {
-                              const imported = {
-                                id: `up-fp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                                name: flowPlan.name,
-                                duration: flowPlan.duration || "Acesso",
-                                originalPrice: Number(flowPlan.price) || 0,
-                                discountPrice: Number(flowPlan.price) || 0,
-                              };
-                              const updated = config.upsell.sequences.map((s) =>
-                                s.id === seq.id ? { ...s, plans: [...(s.plans || []), imported] } : s
-                              );
-                              setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                            }}
-                            className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] text-cyan-200 hover:bg-cyan-500/20 transition"
-                          >
-                            + {flowPlan.name} (R$ {Number(flowPlan.price || 0).toFixed(2).replace(".", ",")})
-                          </button>
-                        ))}
+                        {config.plans.items.map((flowPlan) => {
+                          const orig = Number(flowPlan.price) || 0;
+                          const pct = seq.discountType === "percent" ? Number(seq.discountValue || 0) : 0;
+                          const finalP = pct > 0 ? Number((orig * (1 - pct / 100)).toFixed(2)) : orig;
+                          return (
+                            <button
+                              key={flowPlan.id}
+                              type="button"
+                              onClick={() => {
+                                const imported = {
+                                  id: `up-fp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                  name: flowPlan.name,
+                                  duration: flowPlan.duration || "Acesso",
+                                  originalPrice: orig,
+                                  discountPrice: finalP,
+                                };
+                                const updated = config.upsell.sequences.map((s) =>
+                                  s.id === seq.id ? { ...s, plans: [...(s.plans || []), imported] } : s
+                                );
+                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                              }}
+                              className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] text-cyan-200 hover:bg-cyan-500/20 transition"
+                            >
+                              + {flowPlan.name} (R$ {finalP.toFixed(2).replace(".", ",")}{pct > 0 ? ` · -${pct}%` : ""})
+                            </button>
+                          );
+                        })}
                       </div>
                     )}
 
                     <div className="space-y-2">
                       {(seq.plans ?? []).map((upPlan, upIdx) => (
-                        <div key={upPlan.id || upIdx} className="grid gap-2 sm:grid-cols-[1fr_140px_34px] items-end">
+                        <div key={upPlan.id || upIdx} className="grid gap-2 sm:grid-cols-[1.3fr_110px_110px_110px_34px] items-end">
                           <div>
-                            <Label className="text-[11px] text-zinc-400">Nome da Oferta / Botão #{upIdx + 1}</Label>
+                            <Label className="text-[11px] text-zinc-400">Nome do Plano #{upIdx + 1} *</Label>
                             <Input
                               className="h-8 text-xs"
                               value={upPlan.name}
@@ -2231,11 +2208,46 @@ export function AdvancedFlowEditorPage() {
                             />
                           </div>
                           <div>
-                            <Label className="text-[11px] text-zinc-400">Preço (R$)</Label>
+                            <Label className="text-[11px] text-zinc-400">Duração</Label>
+                            <Input
+                              className="h-8 text-xs"
+                              value={upPlan.duration || ""}
+                              placeholder="Vitalício"
+                              onChange={(e) => {
+                                const currentPlans = seq.plans.map((p, i) =>
+                                  i === upIdx ? { ...p, duration: e.target.value } : p
+                                );
+                                const updated = config.upsell.sequences.map((s) =>
+                                  s.id === seq.id ? { ...s, plans: currentPlans } : s
+                                );
+                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                              }}
+                            />
+                          </div>
+                          <div>
+                            <Label className="text-[11px] text-zinc-400">Preço Orig. (R$)</Label>
                             <Input
                               type="number"
                               step="0.01"
-                              className="h-8 text-xs"
+                              className="h-8 text-xs text-zinc-400"
+                              value={upPlan.originalPrice}
+                              onChange={(e) => {
+                                const currentPlans = seq.plans.map((p, i) =>
+                                  i === upIdx ? { ...p, originalPrice: Number(e.target.value) } : p
+                                );
+                                const updated = config.upsell.sequences.map((s) =>
+                                  s.id === seq.id ? { ...s, plans: currentPlans } : s
+                                );
+                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                              }}
+                            />
+                          </div>
+                          <div>
+                            <Label className="text-[11px] text-zinc-400">Com Desc. (R$) *</Label>
+                            <Input
+                              type="number"
+                              step="0.01"
+                              className="h-8 text-xs font-bold text-emerald-400"
                               value={upPlan.discountPrice}
                               onChange={(e) => {
                                 const currentPlans = seq.plans.map((p, i) =>
@@ -2321,6 +2333,27 @@ export function AdvancedFlowEditorPage() {
                     />
                   </div>
                 </div>
+              </div>
+
+              {/* Entrega Global do Downsell (Estilo SharkBot) */}
+              <div className="rounded-xl border border-white/10 bg-black/40 p-4 grid gap-3 sm:grid-cols-2 items-end">
+                <div className="space-y-1.5">
+                  <Label className="text-xs text-zinc-300">Entrega do Downsell</Label>
+                  <Input
+                    value={config.downsell.deliveryDestination}
+                    onChange={(e) =>
+                      setConfig({
+                        ...config,
+                        downsell: { ...config.downsell, deliveryDestination: e.target.value },
+                      })
+                    }
+                    placeholder="Deixe vazio para usar o mesmo do fluxo principal (ou cole link/@grupo)"
+                    className="h-9 text-xs bg-black/50 border-white/10"
+                  />
+                </div>
+                <p className="text-[11px] text-zinc-400">
+                  Se deixar em branco, toda compra feita via Downsell entrega automaticamente no <strong>destino padrão do fluxo</strong>.
+                </p>
               </div>
 
               {/* ÁREA 1: DOWNSELL DE INÍCIO (/START SEM GERAR PIX) */}
@@ -2414,9 +2447,49 @@ export function AdvancedFlowEditorPage() {
                               }}
                             />
                           </div>
-                          <div className="flex items-center gap-3">
-                            <div className="flex items-center gap-2">
-                              <Label className="text-xs text-zinc-400">Disparar após:</Label>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              className="rounded-md border border-amber-500/30 bg-amber-950/30 px-2 py-1 text-xs text-amber-200"
+                              value={seq.discountType === "percent" ? String(seq.discountValue || 0) : "0"}
+                              onChange={(e) => {
+                                const pct = Number(e.target.value) || 0;
+                                const updated = (config.downsell.startSequences ?? []).map((s) =>
+                                  s.id === seq.id
+                                    ? {
+                                        ...s,
+                                        discountType: (pct > 0 ? "percent" : "none") as "percent" | "none",
+                                        discountValue: pct,
+                                        plans: (s.plans || []).map((p) => {
+                                          const orig = Number(p.originalPrice || p.discountPrice) || 0;
+                                          const nextDisc =
+                                            pct > 0 ? Number((orig * (1 - pct / 100)).toFixed(2)) : orig;
+                                          return { ...p, originalPrice: orig, discountPrice: nextDisc };
+                                        }),
+                                      }
+                                    : s,
+                                );
+                                setConfig({
+                                  ...config,
+                                  downsell: {
+                                    ...config.downsell,
+                                    startSequences: updated,
+                                    sequences: [...updated, ...(config.downsell.pixSequences ?? [])],
+                                  },
+                                });
+                              }}
+                            >
+                              <option value="0">Sem Desconto</option>
+                              <option value="5">5% OFF</option>
+                              <option value="10">10% OFF</option>
+                              <option value="15">15% OFF</option>
+                              <option value="20">20% OFF</option>
+                              <option value="25">25% OFF</option>
+                              <option value="30">30% OFF</option>
+                              <option value="40">40% OFF</option>
+                              <option value="50">50% OFF</option>
+                            </select>
+                            <div className="flex items-center gap-1.5">
+                              <Label className="text-xs text-zinc-400">Enviar:</Label>
                               <Input
                                 type="number"
                                 className="w-16 h-8 text-xs bg-zinc-900 border-white/10"
@@ -2638,9 +2711,49 @@ export function AdvancedFlowEditorPage() {
                               }}
                             />
                           </div>
-                          <div className="flex items-center gap-3">
-                            <div className="flex items-center gap-2">
-                              <Label className="text-xs text-zinc-400">Disparar após:</Label>
+                          <div className="flex flex-wrap items-center gap-2">
+                            <select
+                              className="rounded-md border border-cyan-500/30 bg-cyan-950/30 px-2 py-1 text-xs text-cyan-200"
+                              value={seq.discountType === "percent" ? String(seq.discountValue || 0) : "0"}
+                              onChange={(e) => {
+                                const pct = Number(e.target.value) || 0;
+                                const updated = (config.downsell.pixSequences ?? []).map((s) =>
+                                  s.id === seq.id
+                                    ? {
+                                        ...s,
+                                        discountType: (pct > 0 ? "percent" : "none") as "percent" | "none",
+                                        discountValue: pct,
+                                        plans: (s.plans || []).map((p) => {
+                                          const orig = Number(p.originalPrice || p.discountPrice) || 0;
+                                          const nextDisc =
+                                            pct > 0 ? Number((orig * (1 - pct / 100)).toFixed(2)) : orig;
+                                          return { ...p, originalPrice: orig, discountPrice: nextDisc };
+                                        }),
+                                      }
+                                    : s,
+                                );
+                                setConfig({
+                                  ...config,
+                                  downsell: {
+                                    ...config.downsell,
+                                    pixSequences: updated,
+                                    sequences: [...(config.downsell.startSequences ?? []), ...updated],
+                                  },
+                                });
+                              }}
+                            >
+                              <option value="0">Sem Desconto</option>
+                              <option value="5">5% OFF</option>
+                              <option value="10">10% OFF</option>
+                              <option value="15">15% OFF</option>
+                              <option value="20">20% OFF</option>
+                              <option value="25">25% OFF</option>
+                              <option value="30">30% OFF</option>
+                              <option value="40">40% OFF</option>
+                              <option value="50">50% OFF</option>
+                            </select>
+                            <div className="flex items-center gap-1.5">
+                              <Label className="text-xs text-zinc-400">Enviar:</Label>
                               <Input
                                 type="number"
                                 className="w-16 h-8 text-xs bg-zinc-900 border-white/10"
