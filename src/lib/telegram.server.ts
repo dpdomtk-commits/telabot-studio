@@ -918,27 +918,6 @@ export async function handleTelegramStart(params: {
 }) {
   const { cfg, flow } = await getCachedBotConfig(params.botId, params.userId);
 
-  // Disparo assíncrono para Webhook n8n caso o fluxo tenha integração n8n ativa (não bloqueia o /start)
-  const n8nCfg = (cfg as any)?.n8n as { enabled?: boolean; webhookUrl?: string; secretHeader?: string } | undefined;
-  if (n8nCfg?.enabled && n8nCfg?.webhookUrl && /^https?:\/\//i.test(n8nCfg.webhookUrl)) {
-    void fetch(n8nCfg.webhookUrl.trim(), {
-      method: "POST",
-      headers: {
-        "Content-Type": "application/json",
-        ...(n8nCfg.secretHeader ? { "X-Cashbot-Secret": n8nCfg.secretHeader } : {}),
-      },
-      body: JSON.stringify({
-        event: "start",
-        flow_id: flow?.id ?? null,
-        bot_id: params.botId,
-        user_id: params.userId,
-        lead_id: params.leadId,
-        chat_id: params.chatId,
-        timestamp: new Date().toISOString(),
-      }),
-    }).catch(() => undefined);
-  }
-
   const welcomeText =
     cfg.welcome?.startMessage?.trim() ||
     cfg.gate?.welcomeMessagePt?.trim() ||

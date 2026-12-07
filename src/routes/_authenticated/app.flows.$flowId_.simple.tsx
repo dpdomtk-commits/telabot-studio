@@ -136,6 +136,8 @@ export function AdvancedFlowEditorPage() {
   const [flowNameDraft, setFlowNameDraft] = useState("");
   const [downsellSubTab, setDownsellSubTab] = useState<"start" | "pix">("start");
   const [paymentsSubTab, setPaymentsSubTab] = useState<"generated" | "approved">("generated");
+  const [collapsedSeqIds, setCollapsedSeqIds] = useState<Record<string, boolean>>({});
+  const [customPlansMode, setCustomPlansMode] = useState<Record<string, boolean>>({});
 
   // Carrega dados do fluxo e lista de bots do usuário
   const { data: flowData, isLoading } = useQuery({
@@ -1781,72 +1783,42 @@ export function AdvancedFlowEditorPage() {
             </div>
           )}
           {activeTab === "upsell" && (
-            <div className="space-y-6 rounded-2xl border border-border/80 bg-surface/40 p-6 backdrop-blur">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-4">
+            <div className="grid gap-5 lg:grid-cols-[310px_1fr] items-start">
+              {/* Coluna Esquerda — Configuração Global do Upsell (Idêntica à SharkBot) */}
+              <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-5 space-y-5">
                 <div>
-                  <h2 className="text-lg font-bold text-foreground flex items-center gap-2">
-                    <TrendingUp className="size-5 text-cyan-400" /> Sequências de Upsell
+                  <h2 className="text-base font-bold text-white flex items-center gap-2">
+                    <TrendingUp className="size-4 text-blue-500" /> Upsell
                   </h2>
-                  <p className="text-xs text-muted-foreground">
-                    Aumente o ticket médio oferecendo produtos imediatamente após a aprovação (até 20 sequências)
+                  <p className="text-xs text-zinc-400 mt-1">
+                    Aumente suas vendas com ofertas especiais
                   </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <Button
-                    type="button"
-                    size="sm"
-                    disabled={(config.upsell.sequences?.length ?? 0) >= 20}
-                    onClick={() => {
-                      const current = config.upsell.sequences ?? [];
-                      const newSeq: SequenceStep = {
-                        id: `seq-up-${Date.now()}`,
-                        title: `Upsell #${current.length + 1}`,
-                        enabled: true,
-                        delayValue: 0,
-                        delayUnit: "minutes",
-                        targetBots: ["all"],
-                        media: [],
-                        mediaMode: "separated",
-                        message:
-                          "🔥 Parabéns pela compra! Liberamos uma oferta VIP exclusiva pós-pagamento com 50% de desconto apenas agora:",
-                        discountType: "percent",
-                        discountValue: 50,
-                        plans: [
-                          {
-                            id: `up-p-${Date.now()}`,
-                            name: "ACESSO BÔNUS + UPSELL VIP",
-                            duration: "Vitalício",
-                            originalPrice: 39.9,
-                            discountPrice: 19.9,
-                          },
-                        ],
-                      };
-                      setConfig({
-                        ...config,
-                        upsell: { ...config.upsell, enabled: true, sequences: [...current, newSeq] },
-                      });
-                      toast.success(`Sequência de Upsell adicionada (${current.length + 1}/20)`);
-                    }}
-                    className="bg-gradient-to-r from-cyan-500 to-blue-600 text-white font-semibold text-xs"
-                  >
-                    <Plus className="size-3.5 mr-1" /> Adicionar Upsell ({config.upsell.sequences?.length ?? 0}/20)
-                  </Button>
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">Ativar Upsell</span>
-                    <Switch
-                      checked={config.upsell.enabled}
-                      onCheckedChange={(checked) =>
-                        setConfig({ ...config, upsell: { ...config.upsell, enabled: checked } })
-                      }
-                    />
-                  </div>
-                </div>
-              </div>
 
-              {/* Entrega do Upsell (Estilo SharkBot) */}
-              <div className="grid gap-4 sm:grid-cols-2 rounded-xl border border-white/10 bg-black/40 p-4">
-                <div className="space-y-1.5">
-                  <Label className="text-xs text-zinc-300">Entrega do Upsell (Grupo / Canal / Link)</Label>
+                <div className="flex items-center justify-between">
+                  <span className="text-xs font-medium text-zinc-200">Ativar Upsell</span>
+                  <Switch
+                    checked={config.upsell.enabled}
+                    onCheckedChange={(checked) =>
+                      setConfig({ ...config, upsell: { ...config.upsell, enabled: checked } })
+                    }
+                  />
+                </div>
+
+                <div className="rounded-lg border border-white/15 bg-black/40 p-3.5 space-y-2">
+                  <p className="text-xs font-semibold text-blue-400">Como funciona?</p>
+                  <p className="text-[11px] text-zinc-400 leading-relaxed">
+                    Upsell é enviado após o cliente pagar, oferecendo produtos complementares.
+                  </p>
+                  <ul className="space-y-1 text-[11px] text-zinc-400 list-disc pl-4">
+                    <li>Até 20 sequências</li>
+                    <li>Ofertas premium</li>
+                    <li>Aumento do ticket médio</li>
+                  </ul>
+                </div>
+
+                <div className="space-y-3 pt-1">
+                  <Label className="text-xs font-bold text-white">Entrega do Upsell</Label>
                   <Input
                     value={config.upsell.deliveryDestination}
                     onChange={(e) =>
@@ -1855,1036 +1827,1193 @@ export function AdvancedFlowEditorPage() {
                         upsell: { ...config.upsell, deliveryDestination: e.target.value },
                       })
                     }
-                    placeholder="https://t.me/+... ou @canal_vip"
-                    className="h-9 text-xs bg-black/50 border-white/10"
+                    placeholder="ID do grupo/canal ou link de entrega"
+                    className="h-9 text-xs bg-black/50 border-white/10 text-white"
                   />
-                </div>
-                <div className="space-y-1.5">
-                  <Label className="text-xs text-zinc-300">Mensagem de Entrega do Upsell</Label>
-                  <Input
-                    value={config.upsell.deliveryMessage}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        upsell: { ...config.upsell, deliveryMessage: e.target.value },
-                      })
-                    }
-                    placeholder="Aqui está o acesso do seu Upsell..."
-                    className="h-9 text-xs bg-black/50 border-white/10"
-                  />
+                  <div className="space-y-1.5">
+                    <Label className="text-[11px] text-zinc-400">Mensagem de Entrega (opcional)</Label>
+                    <Textarea
+                      rows={3}
+                      value={config.upsell.deliveryMessage}
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          upsell: { ...config.upsell, deliveryMessage: e.target.value },
+                        })
+                      }
+                      placeholder="Parabéns! Seu acesso premium foi liberado. Use {link} para incluir o link."
+                      className="text-xs bg-black/50 border-white/10 text-white"
+                    />
+                    <p className="text-[10px] text-zinc-500">
+                      Variáveis: &#123;nome&#125;, &#123;plano&#125;, &#123;link&#125;, &#123;saudacao&#125;, &#123;uf&#125;
+                    </p>
+                  </div>
                 </div>
               </div>
 
-              {config.upsell.sequences.length === 0 ? (
-                <div className="rounded-xl border border-white/10 bg-black/40 p-8 text-center text-xs text-zinc-400">
-                  Nenhuma sequência de Upsell configurada. Clique em <strong>Adicionar Upsell</strong> acima para criar sua primeira oferta pós-compra.
+              {/* Coluna Direita — Sequências de Upsell (Idêntica à SharkBot) */}
+              <div className="space-y-4">
+                <div className="flex items-center justify-between">
+                  <h3 className="text-sm font-bold text-white">Sequências de Upsell</h3>
+                  <div className="flex items-center gap-3">
+                    <span className="text-xs font-mono text-zinc-500">
+                      {config.upsell.sequences?.length ?? 0}/20
+                    </span>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={(config.upsell.sequences?.length ?? 0) >= 20}
+                      onClick={() => {
+                        const current = config.upsell.sequences ?? [];
+                        const newSeq: SequenceStep = {
+                          id: `seq-up-${Date.now()}`,
+                          title: `Sequência ${current.length + 1}`,
+                          enabled: true,
+                          delayValue: 0,
+                          delayUnit: "minutes",
+                          targetBots: ["all"],
+                          media: [],
+                          mediaMode: "separated",
+                          message: "",
+                          discountType: "none",
+                          discountValue: 0,
+                          plans: [],
+                        };
+                        setConfig({
+                          ...config,
+                          upsell: { ...config.upsell, enabled: true, sequences: [...current, newSeq] },
+                        });
+                        toast.success(`Sequência ${current.length + 1} adicionada`);
+                      }}
+                      className="h-8 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold"
+                    >
+                      <Plus className="size-3.5 mr-1" /> Adicionar sequência
+                    </Button>
+                  </div>
                 </div>
-              ) : null}
 
-              {config.upsell.sequences.map((seq) => (
-                <div key={seq.id} className="space-y-5 rounded-xl border border-border bg-surface/50 p-5">
-                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-border/50 pb-3">
-                    <div className="flex items-center gap-2.5">
-                      <span className="font-semibold text-sm text-foreground">
-                        {seq.title}
-                      </span>
-                      <Switch
-                        checked={seq.enabled}
-                        onCheckedChange={(checked) => {
-                          const updated = config.upsell.sequences.map((s) =>
-                            s.id === seq.id ? { ...s, enabled: checked } : s
-                          );
-                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                        }}
-                      />
-                    </div>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <select
-                        className="rounded-md border border-white/10 bg-zinc-900 px-2 py-1 text-xs text-zinc-200"
-                        value={`${seq.delayValue}:${seq.delayUnit}`}
-                        onChange={(e) => {
-                          const [valStr, unit] = e.target.value.split(":");
-                          const updated = config.upsell.sequences.map((s) =>
-                            s.id === seq.id
-                              ? { ...s, delayValue: Number(valStr) || 0, delayUnit: (unit || "minutes") as any }
-                              : s,
-                          );
-                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                        }}
-                      >
-                        <option value="0:minutes">⚡ Enviar: Imediato</option>
-                        <option value="1:minutes">⏱️ Enviar: 1 minuto</option>
-                        <option value="3:minutes">⏱️ Enviar: 3 minutos</option>
-                        <option value="5:minutes">⏱️ Enviar: 5 minutos</option>
-                        <option value="10:minutes">⏱️ Enviar: 10 minutos</option>
-                        <option value="15:minutes">⏱️ Enviar: 15 minutos</option>
-                        <option value="30:minutes">⏱️ Enviar: 30 minutos</option>
-                        <option value="1:hours">⏱️ Enviar: 1 hora</option>
-                        <option value="24:hours">⏱️ Enviar: 24 horas</option>
-                      </select>
-                      <select
-                        className="rounded-md border border-cyan-500/30 bg-cyan-950/30 px-2 py-1 text-xs text-cyan-200"
-                        value={seq.discountType === "percent" ? String(seq.discountValue || 0) : "0"}
-                        onChange={(e) => {
-                          const pct = Number(e.target.value) || 0;
-                          const updated = config.upsell.sequences.map((s) =>
-                            s.id === seq.id
-                              ? {
-                                  ...s,
-                                  discountType: (pct > 0 ? "percent" : "none") as "percent" | "none",
-                                  discountValue: pct,
-                                  plans: (s.plans || []).map((p) => {
-                                    const orig = Number(p.originalPrice || p.discountPrice) || 0;
-                                    const nextDisc =
-                                      pct > 0 ? Number((orig * (1 - pct / 100)).toFixed(2)) : orig;
-                                    return { ...p, originalPrice: orig, discountPrice: nextDisc };
-                                  }),
-                                }
-                              : s,
-                          );
-                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                        }}
-                      >
-                        <option value="0">Sem Desconto</option>
-                        <option value="10">Desconto: 10% OFF</option>
-                        <option value="20">Desconto: 20% OFF</option>
-                        <option value="30">Desconto: 30% OFF</option>
-                        <option value="40">Desconto: 40% OFF</option>
-                        <option value="50">Desconto: 50% OFF</option>
-                      </select>
-                      <Button
-                        type="button"
-                        size="icon"
-                        variant="ghost"
-                        className="size-8 text-zinc-400 hover:text-red-400"
-                        onClick={() => {
-                          const updated = config.upsell.sequences.filter((s) => s.id !== seq.id);
-                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                          toast.success("Sequência de Upsell removida");
-                        }}
-                        aria-label="Excluir Upsell"
-                      >
-                        <Trash2 className="size-4" />
-                      </Button>
-                    </div>
+                {config.upsell.sequences.length === 0 ? (
+                  <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-10 text-center text-xs text-zinc-400">
+                    Nenhuma sequência de Upsell adicionada ainda. Clique em{" "}
+                    <strong className="text-white">+ Adicionar sequência</strong> para começar.
                   </div>
+                ) : null}
 
-                  {/* Upload de mídias direto do PC com preview */}
-                  <div className="space-y-1.5 rounded-xl border border-white/[0.06] bg-white/[0.02] p-3">
-                    <div className="flex items-center justify-between">
-                      <Label className="text-[11px] font-semibold uppercase tracking-wider text-slate-300">
-                        Mídia do Upsell (Subir Foto, Vídeo ou Áudio do PC — Opcional)
-                      </Label>
-                      <span className="text-[10px] text-slate-500">Até 3 arquivos</span>
-                    </div>
-                    <FlowMediaUploader
-                      media={seq.media}
-                      mode={seq.mediaMode}
-                      onModeChange={(mode) => {
-                        const updated = config.upsell.sequences.map((s) =>
-                          s.id === seq.id ? { ...s, mediaMode: mode } : s
-                        );
-                        setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                      }}
-                      onChange={(items) => {
-                        const updated = config.upsell.sequences.map((s) =>
-                          s.id === seq.id ? { ...s, media: items } : s
-                        );
-                        setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                      }}
-                      maxItems={3}
-                    />
-                  </div>
-
-                  {/* Seleção de Bots para este Upsell */}
-                  <div className="space-y-2">
-                    <Label className="text-xs">Quais bots enviarão este Upsell?</Label>
-                    <div className="flex flex-wrap gap-2">
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant={seq.targetBots.includes("all") ? "default" : "outline"}
-                        onClick={() => {
-                          const updated = config.upsell.sequences.map((s) =>
-                            s.id === seq.id ? { ...s, targetBots: ["all"] } : s
-                          );
-                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                        }}
-                      >
-                        Todos os bots
-                      </Button>
-                      {userBots.map((b) => {
-                        const isSelected = seq.targetBots.includes(b.id);
-                        return (
-                          <Button
-                            key={b.id}
-                            type="button"
-                            size="sm"
-                            variant={isSelected ? "secondary" : "outline"}
-                            onClick={() => {
-                              let next: string[];
-                              if (seq.targetBots.includes("all")) {
-                                next = [b.id];
-                              } else if (isSelected) {
-                                next = seq.targetBots.filter((id) => id !== b.id);
-                              } else {
-                                next = [...seq.targetBots, b.id];
-                              }
-                              if (next.length === 0) next = ["all"];
-                              const updated = config.upsell.sequences.map((s) =>
-                                s.id === seq.id ? { ...s, targetBots: next } : s
-                              );
-                              setConfig({
-                                ...config,
-                                upsell: { ...config.upsell, sequences: updated },
-                              });
-                            }}
-                          >
-                            {b.name}
-                          </Button>
-                        );
-                      })}
-                    </div>
-                  </div>
-
-                  <div className="space-y-2">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <Label className="text-xs">Mensagem do Upsell *</Label>
-                      <div className="flex flex-wrap gap-1">
-                        {["{nome}", "{plano}", "{saudacao}", "{uf}"].map((v) => (
-                          <button
-                            key={v}
-                            type="button"
-                            onClick={() => {
-                              const updated = config.upsell.sequences.map((s) =>
-                                s.id === seq.id ? { ...s, message: `${s.message} ${v}`.trim() } : s,
-                              );
-                              setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                            }}
-                            className="rounded border border-white/10 bg-white/5 px-1.5 py-0.5 text-[10px] text-cyan-300 hover:bg-white/10"
-                          >
-                            +{v}
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                    <Textarea
-                      rows={4}
-                      value={seq.message}
-                      onChange={(e) => {
-                        const updated = config.upsell.sequences.map((s) =>
-                          s.id === seq.id ? { ...s, message: e.target.value } : s
-                        );
-                        setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                      }}
-                      placeholder="Mensagem da oferta especial..."
-                    />
-                  </div>
-
-                  {/* Botão "Não quero" Opcional no Upsell */}
-                  <div className="rounded-xl border border-white/10 bg-black/40 p-4 space-y-3">
-                    <div className="flex items-center justify-between gap-3">
-                      <div>
-                        <p className="text-xs font-semibold text-white">Exibir botão &quot;Não quero&quot; (Opcional)</p>
-                        <p className="text-[11px] text-zinc-400">
-                          Permite que o cliente recuse o Upsell sem atrapalhar ou interromper o acesso que já comprou.
-                        </p>
-                      </div>
-                      <Switch
-                        checked={Boolean(seq.showRefuseButton)}
-                        onCheckedChange={(checked) => {
-                          const updated = config.upsell.sequences.map((s) =>
-                            s.id === seq.id
-                              ? {
-                                  ...s,
-                                  showRefuseButton: checked,
-                                  refuseButtonText: s.refuseButtonText || "Não quero, obrigado",
-                                }
-                              : s
-                          );
-                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                        }}
-                      />
-                    </div>
-                    {seq.showRefuseButton ? (
-                      <div className="space-y-1">
-                        <Label className="text-[11px] text-zinc-400">Texto do botão de recusa</Label>
-                        <Input
-                          value={seq.refuseButtonText ?? "Não quero, obrigado"}
-                          onChange={(e) => {
-                            const updated = config.upsell.sequences.map((s) =>
-                              s.id === seq.id ? { ...s, refuseButtonText: e.target.value } : s
-                            );
-                            setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                          }}
-                          placeholder="Não quero, obrigado"
-                          className="h-8 text-xs bg-black/50 border-white/10"
-                        />
-                      </div>
-                    ) : null}
-                  </div>
-
-                  {/* Ofertas / Planos do Upsell (Importar do Fluxo ou Criar Novos) */}
-                  <div className="bg-black/30 p-4 rounded-xl border border-border/60 space-y-3">
-                    <div className="flex flex-wrap items-center justify-between gap-2">
-                      <div>
-                        <Label className="text-xs font-semibold">Planos & Botões de Upsell (do Fluxo ou Novos)</Label>
-                        <p className="text-[11px] text-zinc-400">
-                          Selecione um plano existente deste fluxo ou crie ofertas novas para o Upsell.
-                        </p>
-                      </div>
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="outline"
-                        className="h-7 text-[11px]"
-                        onClick={() => {
-                          const nextPlan = {
-                            id: `up-p-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                            name: "NOVO UPSELL VIP",
-                            duration: "Vitalício",
-                            originalPrice: 39.9,
-                            discountPrice: 19.9,
-                          };
-                          const updated = config.upsell.sequences.map((s) =>
-                            s.id === seq.id ? { ...s, plans: [...(s.plans || []), nextPlan] } : s
-                          );
-                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                        }}
-                      >
-                        <Plus className="size-3 mr-1" /> Criar Novo Plano
-                      </Button>
-                    </div>
-
-                    {config.plans.items.length > 0 && (
-                      <div className="flex flex-wrap gap-1.5">
-                        {config.plans.items.map((flowPlan) => {
-                          const orig = Number(flowPlan.price) || 0;
-                          const pct = seq.discountType === "percent" ? Number(seq.discountValue || 0) : 0;
-                          const finalP = pct > 0 ? Number((orig * (1 - pct / 100)).toFixed(2)) : orig;
-                          return (
-                            <button
-                              key={flowPlan.id}
-                              type="button"
-                              onClick={() => {
-                                const imported = {
-                                  id: `up-fp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
-                                  name: flowPlan.name,
-                                  duration: flowPlan.duration || "Acesso",
-                                  originalPrice: orig,
-                                  discountPrice: finalP,
-                                };
-                                const updated = config.upsell.sequences.map((s) =>
-                                  s.id === seq.id ? { ...s, plans: [...(s.plans || []), imported] } : s
-                                );
-                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                              }}
-                              className="rounded-lg border border-cyan-500/30 bg-cyan-500/10 px-2 py-1 text-[11px] text-cyan-200 hover:bg-cyan-500/20 transition"
-                            >
-                              + {flowPlan.name} (R$ {finalP.toFixed(2).replace(".", ",")}{pct > 0 ? ` · -${pct}%` : ""})
-                            </button>
-                          );
-                        })}
-                      </div>
-                    )}
-
-                    <div className="space-y-2">
-                      {(seq.plans ?? []).map((upPlan, upIdx) => (
-                        <div key={upPlan.id || upIdx} className="grid gap-2 sm:grid-cols-[1.3fr_110px_110px_110px_34px] items-end">
-                          <div>
-                            <Label className="text-[11px] text-zinc-400">Nome do Plano #{upIdx + 1} *</Label>
-                            <Input
-                              className="h-8 text-xs"
-                              value={upPlan.name}
-                              onChange={(e) => {
-                                const currentPlans = seq.plans.map((p, i) =>
-                                  i === upIdx ? { ...p, name: e.target.value } : p
-                                );
-                                const updated = config.upsell.sequences.map((s) =>
-                                  s.id === seq.id ? { ...s, plans: currentPlans } : s
-                                );
-                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                              }}
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-[11px] text-zinc-400">Duração</Label>
-                            <Input
-                              className="h-8 text-xs"
-                              value={upPlan.duration || ""}
-                              placeholder="Vitalício"
-                              onChange={(e) => {
-                                const currentPlans = seq.plans.map((p, i) =>
-                                  i === upIdx ? { ...p, duration: e.target.value } : p
-                                );
-                                const updated = config.upsell.sequences.map((s) =>
-                                  s.id === seq.id ? { ...s, plans: currentPlans } : s
-                                );
-                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                              }}
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-[11px] text-zinc-400">Preço Orig. (R$)</Label>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              className="h-8 text-xs text-zinc-400"
-                              value={upPlan.originalPrice}
-                              onChange={(e) => {
-                                const currentPlans = seq.plans.map((p, i) =>
-                                  i === upIdx ? { ...p, originalPrice: Number(e.target.value) } : p
-                                );
-                                const updated = config.upsell.sequences.map((s) =>
-                                  s.id === seq.id ? { ...s, plans: currentPlans } : s
-                                );
-                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                              }}
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-[11px] text-zinc-400">Com Desc. (R$) *</Label>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              className="h-8 text-xs font-bold text-emerald-400"
-                              value={upPlan.discountPrice}
-                              onChange={(e) => {
-                                const currentPlans = seq.plans.map((p, i) =>
-                                  i === upIdx ? { ...p, discountPrice: Number(e.target.value) } : p
-                                );
-                                const updated = config.upsell.sequences.map((s) =>
-                                  s.id === seq.id ? { ...s, plans: currentPlans } : s
-                                );
-                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                              }}
-                            />
-                          </div>
+                {config.upsell.sequences.map((seq, seqIdx) => {
+                  const isCollapsed = Boolean(collapsedSeqIds[seq.id]);
+                  const isCustomMode =
+                    customPlansMode[seq.id] ?? ((seq.plans?.length ?? 0) > 0);
+                  return (
+                    <div
+                      key={seq.id}
+                      className="rounded-xl border border-white/[0.08] bg-[#0B0B0F] overflow-hidden"
+                    >
+                      {/* Cabeçalho do Accordion */}
+                      <div className="flex items-center justify-between gap-2 px-4 py-3">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setCollapsedSeqIds((prev) => ({ ...prev, [seq.id]: !prev[seq.id] }))
+                          }
+                          className="flex items-center gap-2.5 text-left"
+                        >
+                          {isCollapsed ? (
+                            <ChevronDown className="size-4 text-zinc-400" />
+                          ) : (
+                            <ChevronUp className="size-4 text-zinc-400" />
+                          )}
+                          <span className="text-sm font-semibold text-white">
+                            Sequência {seqIdx + 1}
+                          </span>
+                          <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[10px] font-medium text-zinc-400">
+                            0 PIX · 0 pagos · 0%
+                          </span>
+                        </button>
+                        <div className="flex items-center gap-1">
                           <Button
                             type="button"
                             size="icon"
                             variant="ghost"
-                            disabled={seq.plans.length <= 1}
+                            disabled={(config.upsell.sequences?.length ?? 0) >= 20}
+                            className="size-7 text-zinc-400 hover:text-white"
+                            title="Duplicar sequência"
                             onClick={() => {
-                              const currentPlans = seq.plans.filter((_, i) => i !== upIdx);
-                              const updated = config.upsell.sequences.map((s) =>
-                                s.id === seq.id ? { ...s, plans: currentPlans } : s
-                              );
-                              setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                              const clone: SequenceStep = {
+                                ...seq,
+                                id: `seq-up-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                title: `Sequência ${config.upsell.sequences.length + 1}`,
+                                plans: (seq.plans ?? []).map((p) => ({
+                                  ...p,
+                                  id: `up-p-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                })),
+                              };
+                              setConfig({
+                                ...config,
+                                upsell: {
+                                  ...config.upsell,
+                                  sequences: [...config.upsell.sequences, clone],
+                                },
+                              });
+                              toast.success("Sequência duplicada");
                             }}
-                            className="size-8 text-red-400 hover:text-red-300"
+                          >
+                            <Copy className="size-3.5" />
+                          </Button>
+                          <Button
+                            type="button"
+                            size="icon"
+                            variant="ghost"
+                            className="size-7 text-red-400 hover:text-red-300"
+                            title="Excluir sequência"
+                            onClick={() => {
+                              const updated = config.upsell.sequences.filter((s) => s.id !== seq.id);
+                              setConfig({
+                                ...config,
+                                upsell: { ...config.upsell, sequences: updated },
+                              });
+                              toast.success("Sequência removida");
+                            }}
                           >
                             <Trash2 className="size-3.5" />
                           </Button>
                         </div>
-                      ))}
+                      </div>
+
+                      {!isCollapsed && (
+                        <div className="border-t border-white/[0.06] p-4 space-y-4">
+                          {/* Mídias (até 3) */}
+                          <div className="space-y-1.5">
+                            <Label className="text-xs text-zinc-400">Mídias (até 3)</Label>
+                            <FlowMediaUploader
+                              media={seq.media}
+                              mode={seq.mediaMode}
+                              onModeChange={(mode) => {
+                                const updated = config.upsell.sequences.map((s) =>
+                                  s.id === seq.id ? { ...s, mediaMode: mode } : s,
+                                );
+                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                              }}
+                              onChange={(items) => {
+                                const updated = config.upsell.sequences.map((s) =>
+                                  s.id === seq.id ? { ...s, media: items } : s,
+                                );
+                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                              }}
+                              maxItems={3}
+                            />
+                          </div>
+
+                          {/* Barra Enviar + Desconto (Idêntica à SharkBot) */}
+                          <div className="rounded-lg border border-white/[0.08] bg-black/40 px-3.5 py-2.5 flex flex-wrap items-center gap-3">
+                            <div className="flex items-center gap-2">
+                              <Clock className="size-3.5 text-zinc-400" />
+                              <span className="text-xs text-zinc-400">Enviar:</span>
+                              <select
+                                className="rounded-md border border-white/10 bg-[#121218] px-2.5 py-1.5 text-xs text-white"
+                                value={`${seq.delayValue}:${seq.delayUnit}`}
+                                onChange={(e) => {
+                                  const [valStr, unit] = e.target.value.split(":");
+                                  const updated = config.upsell.sequences.map((s) =>
+                                    s.id === seq.id
+                                      ? {
+                                          ...s,
+                                          delayValue: Number(valStr) || 0,
+                                          delayUnit: (unit || "minutes") as SequenceStep["delayUnit"],
+                                        }
+                                      : s,
+                                  );
+                                  setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                }}
+                              >
+                                <option value="0:minutes">Imediato</option>
+                                <option value="1:minutes">1 minuto</option>
+                                <option value="3:minutes">3 minutos</option>
+                                <option value="5:minutes">5 minutos</option>
+                                <option value="10:minutes">10 minutos</option>
+                                <option value="15:minutes">15 minutos</option>
+                                <option value="30:minutes">30 minutos</option>
+                                <option value="1:hours">1 hora</option>
+                                <option value="24:hours">24 horas</option>
+                              </select>
+                            </div>
+
+                            <div className="hidden sm:block h-5 w-px bg-white/10" />
+
+                            <div className="flex items-center gap-2">
+                              <DollarSign className="size-3.5 text-zinc-400" />
+                              <span className="text-xs text-zinc-400">Desconto:</span>
+                              <select
+                                className="rounded-md border border-white/10 bg-[#121218] px-2 py-1.5 text-xs text-white"
+                                value={seq.discountType === "fixed" ? "fixed" : "percent"}
+                                onChange={(e) => {
+                                  const nextType = e.target.value as "percent" | "fixed";
+                                  const updated = config.upsell.sequences.map((s) =>
+                                    s.id === seq.id ? { ...s, discountType: nextType } : s,
+                                  );
+                                  setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                }}
+                              >
+                                <option value="percent">%</option>
+                                <option value="fixed">R$</option>
+                              </select>
+                              {seq.discountType === "fixed" ? (
+                                <Input
+                                  type="number"
+                                  step="0.01"
+                                  min="0"
+                                  value={seq.discountValue || 0}
+                                  onChange={(e) => {
+                                    const val = Number(e.target.value) || 0;
+                                    const updated = config.upsell.sequences.map((s) =>
+                                      s.id === seq.id
+                                        ? {
+                                            ...s,
+                                            discountValue: val,
+                                            plans: (s.plans ?? []).map((p) => {
+                                              const orig = Number(p.originalPrice || p.discountPrice) || 0;
+                                              return {
+                                                ...p,
+                                                originalPrice: orig,
+                                                discountPrice: Math.max(1, Number((orig - val).toFixed(2))),
+                                              };
+                                            }),
+                                          }
+                                        : s,
+                                    );
+                                    setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                  }}
+                                  className="w-20 h-8 text-xs bg-[#121218] border-white/10 text-white"
+                                />
+                              ) : (
+                                <select
+                                  className="rounded-md border border-white/10 bg-[#121218] px-2.5 py-1.5 text-xs text-white"
+                                  value={seq.discountType === "percent" ? String(seq.discountValue || 0) : "0"}
+                                  onChange={(e) => {
+                                    const pct = Number(e.target.value) || 0;
+                                    const updated = config.upsell.sequences.map((s) =>
+                                      s.id === seq.id
+                                        ? {
+                                            ...s,
+                                            discountType: (pct > 0 ? "percent" : "none") as "percent" | "none",
+                                            discountValue: pct,
+                                            plans: (s.plans ?? []).map((p) => {
+                                              const orig = Number(p.originalPrice || p.discountPrice) || 0;
+                                              const nextDisc =
+                                                pct > 0 ? Number((orig * (1 - pct / 100)).toFixed(2)) : orig;
+                                              return { ...p, originalPrice: orig, discountPrice: nextDisc };
+                                            }),
+                                          }
+                                        : s,
+                                    );
+                                    setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                  }}
+                                >
+                                  <option value="0">Sem</option>
+                                  <option value="5">5%</option>
+                                  <option value="10">10%</option>
+                                  <option value="15">15%</option>
+                                  <option value="20">20%</option>
+                                  <option value="25">25%</option>
+                                  <option value="30">30%</option>
+                                  <option value="40">40%</option>
+                                  <option value="50">50%</option>
+                                </select>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Mensagem * com toolbar de formatação */}
+                          <div className="space-y-2">
+                            <Label className="text-xs text-zinc-300">
+                              Mensagem <span className="text-red-400">*</span>
+                            </Label>
+                            <TelegramFormattingToolbar
+                              currentText={seq.message}
+                              onChange={(next) => {
+                                const updated = config.upsell.sequences.map((s) =>
+                                  s.id === seq.id ? { ...s, message: next } : s,
+                                );
+                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                              }}
+                            />
+                            <Textarea
+                              rows={6}
+                              maxLength={4000}
+                              value={seq.message}
+                              onChange={(e) => {
+                                const updated = config.upsell.sequences.map((s) =>
+                                  s.id === seq.id ? { ...s, message: e.target.value } : s,
+                                );
+                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                              }}
+                              placeholder="Digite a mensagem desta oferta de Upsell..."
+                              className="bg-black/50 border-white/10 text-xs text-white leading-relaxed"
+                            />
+                            <p className="text-[11px] text-zinc-500">
+                              {seq.message.length}/4000 caracteres
+                            </p>
+                          </div>
+
+                          {/* Planos da Oferta + Toggle Criar planos */}
+                          <div className="border-t border-white/[0.06] pt-4 space-y-3">
+                            <div className="flex items-center justify-between">
+                              <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                <Package className="size-3.5 text-blue-400" /> Planos da Oferta
+                              </span>
+                              <div className="flex items-center gap-2">
+                                <span className="text-xs text-zinc-400">Criar planos</span>
+                                <Switch
+                                  checked={isCustomMode}
+                                  onCheckedChange={(checked) =>
+                                    setCustomPlansMode((prev) => ({ ...prev, [seq.id]: checked }))
+                                  }
+                                />
+                              </div>
+                            </div>
+
+                            {!isCustomMode ? (
+                              <div className="space-y-2">
+                                <p className="text-[11px] text-zinc-400">
+                                  Clique nos planos do fluxo para incluir nesta oferta (com desconto automático):
+                                </p>
+                                <div className="grid gap-2 sm:grid-cols-2">
+                                  {config.plans.items.map((fp) => {
+                                    const orig = Number(fp.price) || 0;
+                                    const discVal = Number(seq.discountValue || 0);
+                                    const finalPrice =
+                                      seq.discountType === "percent" && discVal > 0
+                                        ? Number((orig * (1 - discVal / 100)).toFixed(2))
+                                        : seq.discountType === "fixed" && discVal > 0
+                                        ? Math.max(1, Number((orig - discVal).toFixed(2)))
+                                        : orig;
+                                    const isAttached = (seq.plans ?? []).some((p) => p.name === fp.name);
+                                    return (
+                                      <button
+                                        key={fp.id}
+                                        type="button"
+                                        onClick={() => {
+                                          const currentPlans = seq.plans ?? [];
+                                          const nextPlans = isAttached
+                                            ? currentPlans.filter((p) => p.name !== fp.name)
+                                            : [
+                                                ...currentPlans,
+                                                {
+                                                  id: `up-fp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                                  name: fp.name,
+                                                  duration: fp.duration || "Vitalício",
+                                                  originalPrice: orig,
+                                                  discountPrice: finalPrice,
+                                                },
+                                              ];
+                                          const updated = config.upsell.sequences.map((s) =>
+                                            s.id === seq.id ? { ...s, plans: nextPlans } : s,
+                                          );
+                                          setConfig({
+                                            ...config,
+                                            upsell: { ...config.upsell, sequences: updated },
+                                          });
+                                        }}
+                                        className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
+                                          isAttached
+                                            ? "border-blue-500 bg-blue-500/15 text-white"
+                                            : "border-white/10 bg-black/40 text-zinc-300 hover:border-white/25"
+                                        }`}
+                                      >
+                                        <div>
+                                          <p className="font-semibold">{fp.name}</p>
+                                          <p className="text-[11px] text-zinc-400">
+                                            R$ {finalPrice.toFixed(2).replace(".", ",")}
+                                          </p>
+                                        </div>
+                                        {isAttached ? (
+                                          <Check className="size-4 text-blue-400" />
+                                        ) : (
+                                          <Plus className="size-3.5 text-zinc-500" />
+                                        )}
+                                      </button>
+                                    );
+                                  })}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="space-y-2.5">
+                                {(seq.plans ?? []).map((upPlan, upIdx) => (
+                                  <div
+                                    key={upPlan.id || upIdx}
+                                    className="grid gap-2 sm:grid-cols-[1.4fr_110px_110px_110px_32px] items-end rounded-lg border border-white/[0.08] bg-black/40 p-2.5"
+                                  >
+                                    <div>
+                                      <Label className="text-[10px] text-zinc-400">Nome do Plano *</Label>
+                                      <Input
+                                        className="h-8 text-xs bg-[#121218] border-white/10 text-white"
+                                        value={upPlan.name}
+                                        onChange={(e) => {
+                                          const currentPlans = (seq.plans ?? []).map((p, i) =>
+                                            i === upIdx ? { ...p, name: e.target.value } : p,
+                                          );
+                                          const updated = config.upsell.sequences.map((s) =>
+                                            s.id === seq.id ? { ...s, plans: currentPlans } : s,
+                                          );
+                                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                        }}
+                                      />
+                                    </div>
+                                    <div>
+                                      <Label className="text-[10px] text-zinc-400">Duração</Label>
+                                      <Input
+                                        className="h-8 text-xs bg-[#121218] border-white/10 text-white"
+                                        value={upPlan.duration || ""}
+                                        placeholder="Vitalício"
+                                        onChange={(e) => {
+                                          const currentPlans = (seq.plans ?? []).map((p, i) =>
+                                            i === upIdx ? { ...p, duration: e.target.value } : p,
+                                          );
+                                          const updated = config.upsell.sequences.map((s) =>
+                                            s.id === seq.id ? { ...s, plans: currentPlans } : s,
+                                          );
+                                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                        }}
+                                      />
+                                    </div>
+                                    <div>
+                                      <Label className="text-[10px] text-zinc-400">Preço Original (R$)</Label>
+                                      <Input
+                                        type="number"
+                                        step="0.01"
+                                        className="h-8 text-xs bg-[#121218] border-white/10 text-zinc-300"
+                                        value={upPlan.originalPrice}
+                                        onChange={(e) => {
+                                          const currentPlans = (seq.plans ?? []).map((p, i) =>
+                                            i === upIdx ? { ...p, originalPrice: Number(e.target.value) } : p,
+                                          );
+                                          const updated = config.upsell.sequences.map((s) =>
+                                            s.id === seq.id ? { ...s, plans: currentPlans } : s,
+                                          );
+                                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                        }}
+                                      />
+                                    </div>
+                                    <div>
+                                      <Label className="text-[10px] text-zinc-400">Preço c/ Desconto (R$) *</Label>
+                                      <Input
+                                        type="number"
+                                        step="0.01"
+                                        className="h-8 text-xs bg-[#121218] border-white/10 font-bold text-emerald-400"
+                                        value={upPlan.discountPrice}
+                                        onChange={(e) => {
+                                          const currentPlans = (seq.plans ?? []).map((p, i) =>
+                                            i === upIdx ? { ...p, discountPrice: Number(e.target.value) } : p,
+                                          );
+                                          const updated = config.upsell.sequences.map((s) =>
+                                            s.id === seq.id ? { ...s, plans: currentPlans } : s,
+                                          );
+                                          setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                        }}
+                                      />
+                                    </div>
+                                    <Button
+                                      type="button"
+                                      size="icon"
+                                      variant="ghost"
+                                      onClick={() => {
+                                        const currentPlans = (seq.plans ?? []).filter((_, i) => i !== upIdx);
+                                        const updated = config.upsell.sequences.map((s) =>
+                                          s.id === seq.id ? { ...s, plans: currentPlans } : s,
+                                        );
+                                        setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                      }}
+                                      className="size-8 text-red-400 hover:text-red-300"
+                                    >
+                                      <Trash2 className="size-3.5" />
+                                    </Button>
+                                  </div>
+                                ))}
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="h-8 text-xs border-white/10"
+                                  onClick={() => {
+                                    const nextPlan = {
+                                      id: `up-p-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                      name: "Oferta VIP",
+                                      duration: "Vitalício",
+                                      originalPrice: 39.9,
+                                      discountPrice: 19.9,
+                                    };
+                                    const updated = config.upsell.sequences.map((s) =>
+                                      s.id === seq.id ? { ...s, plans: [...(s.plans ?? []), nextPlan] } : s,
+                                    );
+                                    setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                  }}
+                                >
+                                  <Plus className="size-3.5 mr-1" /> Adicionar plano exclusivo
+                                </Button>
+                              </div>
+                            )}
+                          </div>
+                        </div>
+                      )}
                     </div>
-                  </div>
-                </div>
-              ))}
+                  );
+                })}
+              </div>
             </div>
           )}
 
-          {/* ABA DOWNSELL - SUB-ABAS ESTILO SHARKBOT */}
-          {activeTab === "downsell" && (
-            <div className="space-y-6 rounded-2xl border border-border/80 bg-surface/40 p-6 backdrop-blur">
-              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-border/60 pb-4">
-                <div>
-                  <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
-                    <TrendingDown className="size-5 text-amber-400" /> Estratégia de Downsell (Até 20 Sequências)
-                  </h2>
-                  <p className="text-xs text-muted-foreground mt-0.5">
-                    Recupere leads perdidos com ofertas alternativas divididas por momento de abandono.
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center gap-3">
-                  <div className="inline-flex rounded-xl border border-white/10 bg-black/50 p-1 text-xs">
+          {/* ABA DOWNSELL — IDÊNTICA À SHARKBOT (Geral / PIX Gerado + 2 colunas) */}
+          {activeTab === "downsell" && (() => {
+            const activeList =
+              downsellSubTab === "start"
+                ? config.downsell.startSequences ?? []
+                : config.downsell.pixSequences ?? [];
+
+            const updateDownsellList = (nextList: SequenceStep[]) => {
+              if (downsellSubTab === "start") {
+                setConfig({
+                  ...config,
+                  downsell: {
+                    ...config.downsell,
+                    startSequences: nextList,
+                    sequences: [...nextList, ...(config.downsell.pixSequences ?? [])],
+                  },
+                });
+              } else {
+                setConfig({
+                  ...config,
+                  downsell: {
+                    ...config.downsell,
+                    pixSequences: nextList,
+                    sequences: [...(config.downsell.startSequences ?? []), ...nextList],
+                  },
+                });
+              }
+            };
+
+            return (
+              <div className="space-y-4">
+                {/* Sub-abas Geral | PIX Gerado (Idênticas à SharkBot) */}
+                <div className="space-y-2">
+                  <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setDownsellSubTab("start")}
-                      className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                      className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
                         downsellSubTab === "start"
-                          ? "bg-amber-500/25 text-amber-300 border border-amber-500/40"
-                          : "text-zinc-400 hover:text-white"
+                          ? "bg-blue-600/25 text-blue-300 border border-blue-500/40"
+                          : "bg-white/[0.04] text-zinc-400 border border-white/[0.08] hover:text-white"
                       }`}
                     >
-                      1. Geral (/start · {config.downsell.startSequences?.length ?? 0})
+                      Geral
                     </button>
                     <button
                       type="button"
                       onClick={() => setDownsellSubTab("pix")}
-                      className={`rounded-lg px-3 py-1.5 font-semibold transition ${
+                      className={`rounded-lg px-4 py-1.5 text-xs font-semibold transition ${
                         downsellSubTab === "pix"
-                          ? "bg-red-500/25 text-red-300 border border-red-500/40"
-                          : "text-zinc-400 hover:text-white"
+                          ? "bg-blue-600/25 text-blue-300 border border-blue-500/40"
+                          : "bg-white/[0.04] text-zinc-400 border border-white/[0.08] hover:text-white"
                       }`}
                     >
-                      2. PIX Gerado (Não Pago · {config.downsell.pixSequences?.length ?? 0})
+                      PIX Gerado
                     </button>
                   </div>
-
-                  <div className="flex items-center gap-2">
-                    <span className="text-xs text-muted-foreground">Ativar Downsell</span>
-                    <Switch
-                      checked={config.downsell.enabled}
-                      onCheckedChange={(checked) =>
-                        setConfig({ ...config, downsell: { ...config.downsell, enabled: checked } })
-                      }
-                    />
-                  </div>
-                </div>
-              </div>
-
-              {/* Entrega Global do Downsell (Estilo SharkBot) */}
-              <div className="rounded-xl border border-white/10 bg-black/40 p-4 grid gap-3 sm:grid-cols-2 items-end">
-                <div className="space-y-1.5">
-                  <Label className="text-xs text-zinc-300">Entrega do Downsell</Label>
-                  <Input
-                    value={config.downsell.deliveryDestination}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        downsell: { ...config.downsell, deliveryDestination: e.target.value },
-                      })
-                    }
-                    placeholder="Deixe vazio para usar o mesmo do fluxo principal (ou cole link/@grupo)"
-                    className="h-9 text-xs bg-black/50 border-white/10"
-                  />
-                </div>
-                <p className="text-[11px] text-zinc-400">
-                  Se deixar em branco, toda compra feita via Downsell entrega automaticamente no <strong>destino padrão do fluxo</strong>.
-                </p>
-              </div>
-
-              {/* ÁREA 1: DOWNSELL DE INÍCIO (/START SEM GERAR PIX) */}
-              {downsellSubTab === "start" && (
-              <div className="space-y-5 rounded-2xl border border-amber-500/30 bg-amber-950/10 p-5 shadow-lg">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-amber-500/20 pb-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="flex size-6 items-center justify-center rounded-lg bg-amber-500/20 text-amber-400 text-xs font-bold">
-                        1
-                      </span>
-                      <h3 className="font-bold text-base text-amber-200">
-                        Área 1: Downsell de Início (/start sem gerar PIX)
-                      </h3>
-                      <Badge variant="outline" className="border-amber-500/40 text-amber-400 text-[10px]">
-                        {config.downsell.startSequences?.length ?? 0}/20
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-zinc-400 mt-1">
-                      Disparado quando o lead deu /start, visualizou a mensagem e os planos, mas NÃO clicou em gerar PIX.
-                    </p>
-                  </div>
-
-                  <Button
-                    size="sm"
-                    disabled={(config.downsell.startSequences?.length ?? 0) >= 20}
-                    onClick={() => {
-                      const current = config.downsell.startSequences ?? [];
-                      if (current.length >= 20) return toast.error("Limite máximo de 20 sequências atingido.");
-                      const newSeq: SequenceStep = {
-                        id: `down-start-${Date.now()}`,
-                        title: `Downsell /start #${current.length + 1}`,
-                        enabled: true,
-                        triggerType: "start",
-                        delayValue: 15 * (current.length + 1),
-                        delayUnit: "minutes",
-                        targetBots: ["all"],
-                        media: [],
-                        mediaMode: "separated",
-                        message: "Ainda está por aí? Preparei uma condição imperdível para você entrar hoje mesmo!",
-                        discountType: "fixed",
-                        discountValue: 5,
-                        plans: [
-                          {
-                            id: `p-start-${Date.now()}`,
-                            name: "PLANO PROMOCIONAL START",
-                            duration: "Vitalício",
-                            originalPrice: 12.99,
-                            discountPrice: 8.99,
-                          },
-                        ],
-                      };
-                      const updated = [...current, newSeq];
-                      setConfig({
-                        ...config,
-                        downsell: {
-                          ...config.downsell,
-                          startSequences: updated,
-                          sequences: [...updated, ...(config.downsell.pixSequences ?? [])],
-                        },
-                      });
-                      toast.success(`Sequência de /start adicionada (${updated.length}/20)`);
-                    }}
-                    className="bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs"
-                  >
-                    <Plus className="size-3.5 mr-1.5" /> Adicionar Sequência ({config.downsell.startSequences?.length ?? 0}/20)
-                  </Button>
-                </div>
-
-                {(config.downsell.startSequences ?? []).length === 0 ? (
-                  <p className="text-center py-6 text-zinc-500 text-xs">
-                    Nenhuma sequência de início configurada. Clique em Adicionar Sequência acima.
+                  <p className="text-xs text-zinc-500">
+                    {downsellSubTab === "start"
+                      ? 'Sequências enviadas após o /start para todos os leads que não compraram. Ative o "PIX Gerado" para diferenciar quem gerou pagamento.'
+                      : "Sequências exclusivas enviadas após a geração do PIX para leads que ainda não pagaram."}
                   </p>
-                ) : (
+                </div>
+
+                <div className="grid gap-5 lg:grid-cols-[310px_1fr] items-start">
+                  {/* Coluna Esquerda — Config Global Downsell (Idêntica à SharkBot) */}
+                  <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-5 space-y-5">
+                    <div>
+                      <h2 className="text-base font-bold text-white flex items-center gap-2">
+                        <TrendingDown className="size-4 text-rose-400" /> Downsell
+                      </h2>
+                      <p className="text-xs text-zinc-400 mt-1">
+                        Recupere vendas com ofertas alternativas
+                      </p>
+                    </div>
+
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-medium text-zinc-200">Ativar Downsell</span>
+                      <Switch
+                        checked={config.downsell.enabled}
+                        onCheckedChange={(checked) =>
+                          setConfig({ ...config, downsell: { ...config.downsell, enabled: checked } })
+                        }
+                      />
+                    </div>
+
+                    <div className="rounded-lg border border-rose-500/25 bg-rose-950/10 p-3.5 space-y-2">
+                      <p className="text-xs font-semibold text-rose-400">Como funciona?</p>
+                      <p className="text-[11px] text-zinc-400 leading-relaxed">
+                        {downsellSubTab === "start"
+                          ? "Downsell é enviado automaticamente a cada X minutos após o /start se o cliente não comprar."
+                          : "Downsell é enviado automaticamente após o lead gerar um PIX e não concluir o pagamento."}
+                      </p>
+                      <ul className="space-y-1 text-[11px] text-zinc-400 list-disc pl-4">
+                        <li>Até 20 sequências</li>
+                        <li>Ofertas alternativas</li>
+                        <li>Recuperação de vendas</li>
+                      </ul>
+                    </div>
+
+                    <div className="space-y-2 pt-1">
+                      <Label className="text-xs font-bold text-white">Entrega do Downsell</Label>
+                      <Input
+                        value={config.downsell.deliveryDestination}
+                        onChange={(e) =>
+                          setConfig({
+                            ...config,
+                            downsell: { ...config.downsell, deliveryDestination: e.target.value },
+                          })
+                        }
+                        placeholder="Mesmo do fluxo principal"
+                        className="h-9 text-xs bg-black/50 border-white/10 text-white"
+                      />
+                    </div>
+                  </div>
+
+                  {/* Coluna Direita — Sequências de Downsell (Idêntica à SharkBot) */}
                   <div className="space-y-4">
-                    {(config.downsell.startSequences ?? []).map((seq, index) => (
-                      <div key={seq.id} className="space-y-4 rounded-xl border border-white/10 bg-black/40 p-5">
-                        <div className="flex items-center justify-between border-b border-white/5 pb-3">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-sm text-amber-300">#{index + 1} {seq.title}</span>
-                            <Switch
-                              checked={seq.enabled}
-                              onCheckedChange={(checked) => {
-                                const updated = (config.downsell.startSequences ?? []).map((s) =>
-                                  s.id === seq.id ? { ...s, enabled: checked } : s
-                                );
-                                setConfig({
-                                  ...config,
-                                  downsell: { ...config.downsell, startSequences: updated },
-                                });
-                              }}
-                            />
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <select
-                              className="rounded-md border border-amber-500/30 bg-amber-950/30 px-2 py-1 text-xs text-amber-200"
-                              value={seq.discountType === "percent" ? String(seq.discountValue || 0) : "0"}
-                              onChange={(e) => {
-                                const pct = Number(e.target.value) || 0;
-                                const updated = (config.downsell.startSequences ?? []).map((s) =>
-                                  s.id === seq.id
-                                    ? {
-                                        ...s,
-                                        discountType: (pct > 0 ? "percent" : "none") as "percent" | "none",
-                                        discountValue: pct,
-                                        plans: (s.plans || []).map((p) => {
-                                          const orig = Number(p.originalPrice || p.discountPrice) || 0;
-                                          const nextDisc =
-                                            pct > 0 ? Number((orig * (1 - pct / 100)).toFixed(2)) : orig;
-                                          return { ...p, originalPrice: orig, discountPrice: nextDisc };
-                                        }),
-                                      }
-                                    : s,
-                                );
-                                setConfig({
-                                  ...config,
-                                  downsell: {
-                                    ...config.downsell,
-                                    startSequences: updated,
-                                    sequences: [...updated, ...(config.downsell.pixSequences ?? [])],
-                                  },
-                                });
-                              }}
+                    <div className="flex items-center justify-between">
+                      <h3 className="text-sm font-bold text-white">Sequências de Downsell</h3>
+                      <div className="flex items-center gap-3">
+                        <span className="text-xs font-mono text-zinc-500">
+                          {activeList.length}/20
+                        </span>
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={activeList.length >= 20}
+                          onClick={() => {
+                            const newSeq: SequenceStep = {
+                              id: `seq-ds-${downsellSubTab}-${Date.now()}`,
+                              title: `Sequência ${activeList.length + 1}`,
+                              enabled: true,
+                              triggerType: downsellSubTab === "start" ? "start" : "pix_pending",
+                              delayValue: (activeList.length + 1) * 5,
+                              delayUnit: "minutes",
+                              targetBots: ["all"],
+                              media: [],
+                              mediaMode: "separated",
+                              message: "",
+                              discountType: "none",
+                              discountValue: 0,
+                              plans: [],
+                            };
+                            setConfig((prev) => ({
+                              ...prev,
+                              downsell: {
+                                ...prev.downsell,
+                                enabled: true,
+                                ...(downsellSubTab === "start"
+                                  ? {
+                                      startSequences: [...activeList, newSeq],
+                                      sequences: [...activeList, newSeq, ...(prev.downsell.pixSequences ?? [])],
+                                    }
+                                  : {
+                                      pixSequences: [...activeList, newSeq],
+                                      sequences: [...(prev.downsell.startSequences ?? []), ...activeList, newSeq],
+                                    }),
+                              },
+                            }));
+                            toast.success(`Sequência ${activeList.length + 1} adicionada`);
+                          }}
+                          className="h-8 bg-blue-600 hover:bg-blue-500 text-white text-xs font-semibold"
+                        >
+                          <Plus className="size-3.5 mr-1" /> Adicionar sequência
+                        </Button>
+                      </div>
+                    </div>
+
+                    {activeList.length === 0 ? (
+                      <div className="rounded-xl border border-white/[0.08] bg-[#0B0B0F] p-10 text-center text-xs text-zinc-400">
+                        Nenhuma sequência configurada em{" "}
+                        <strong className="text-white">
+                          {downsellSubTab === "start" ? "Geral" : "PIX Gerado"}
+                        </strong>
+                        . Clique em <strong className="text-white">+ Adicionar sequência</strong>.
+                      </div>
+                    ) : null}
+
+                    {activeList.map((seq, seqIdx) => {
+                      const isCollapsed = Boolean(collapsedSeqIds[seq.id]);
+                      const isCustomMode =
+                        customPlansMode[seq.id] ?? ((seq.plans?.length ?? 0) > 0);
+                      return (
+                        <div
+                          key={seq.id}
+                          className="rounded-xl border border-white/[0.08] bg-[#0B0B0F] overflow-hidden"
+                        >
+                          <div className="flex items-center justify-between gap-2 px-4 py-3">
+                            <button
+                              type="button"
+                              onClick={() =>
+                                setCollapsedSeqIds((prev) => ({ ...prev, [seq.id]: !prev[seq.id] }))
+                              }
+                              className="flex items-center gap-2.5 text-left"
                             >
-                              <option value="0">Sem Desconto</option>
-                              <option value="5">5% OFF</option>
-                              <option value="10">10% OFF</option>
-                              <option value="15">15% OFF</option>
-                              <option value="20">20% OFF</option>
-                              <option value="25">25% OFF</option>
-                              <option value="30">30% OFF</option>
-                              <option value="40">40% OFF</option>
-                              <option value="50">50% OFF</option>
-                            </select>
-                            <div className="flex items-center gap-1.5">
-                              <Label className="text-xs text-zinc-400">Enviar:</Label>
-                              <Input
-                                type="number"
-                                className="w-16 h-8 text-xs bg-zinc-900 border-white/10"
-                                value={seq.delayValue}
-                                onChange={(e) => {
-                                  const updated = (config.downsell.startSequences ?? []).map((s) =>
-                                    s.id === seq.id ? { ...s, delayValue: Number(e.target.value) } : s
-                                  );
-                                  setConfig({
-                                    ...config,
-                                    downsell: { ...config.downsell, startSequences: updated },
-                                  });
-                                }}
-                              />
-                              <select
-                                className="rounded-md border border-white/10 bg-zinc-900 px-2 py-1 text-xs text-zinc-300"
-                                value={seq.delayUnit}
-                                onChange={(e) => {
-                                  const updated = (config.downsell.startSequences ?? []).map((s) =>
-                                    s.id === seq.id ? { ...s, delayUnit: e.target.value as any } : s
-                                  );
-                                  setConfig({
-                                    ...config,
-                                    downsell: { ...config.downsell, startSequences: updated },
-                                  });
+                              {isCollapsed ? (
+                                <ChevronDown className="size-4 text-zinc-400" />
+                              ) : (
+                                <ChevronUp className="size-4 text-zinc-400" />
+                              )}
+                              <span className="text-sm font-semibold text-white">
+                                Sequência {seqIdx + 1}
+                              </span>
+                              <span className="rounded-full bg-white/[0.06] px-2.5 py-0.5 text-[10px] font-medium text-zinc-400">
+                                0 PIX · 0 pagos · 0%
+                              </span>
+                            </button>
+                            <div className="flex items-center gap-1">
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                disabled={activeList.length >= 20}
+                                className="size-7 text-zinc-400 hover:text-white"
+                                title="Duplicar sequência"
+                                onClick={() => {
+                                  const clone: SequenceStep = {
+                                    ...seq,
+                                    id: `seq-ds-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                    title: `Sequência ${activeList.length + 1}`,
+                                    plans: (seq.plans ?? []).map((p) => ({
+                                      ...p,
+                                      id: `ds-p-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                    })),
+                                  };
+                                  updateDownsellList([...activeList, clone]);
+                                  toast.success("Sequência duplicada");
                                 }}
                               >
-                                <option value="minutes">minutos</option>
-                                <option value="hours">horas</option>
-                                <option value="days">dias</option>
-                              </select>
-                            </div>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="size-8 text-zinc-500 hover:text-red-400"
-                              onClick={() => {
-                                const updated = (config.downsell.startSequences ?? []).filter((s) => s.id !== seq.id);
-                                setConfig({
-                                  ...config,
-                                  downsell: { ...config.downsell, startSequences: updated },
-                                });
-                              }}
-                            >
-                              <Trash2 className="size-4" />
-                            </Button>
-                          </div>
-                        </div>
-
-                        <FlowMediaUploader
-                          media={seq.media}
-                          mode={seq.mediaMode}
-                          onChange={(items) => {
-                            const updated = (config.downsell.startSequences ?? []).map((s) =>
-                              s.id === seq.id ? { ...s, media: items } : s
-                            );
-                            setConfig({
-                              ...config,
-                              downsell: { ...config.downsell, startSequences: updated },
-                            });
-                          }}
-                          maxItems={3}
-                        />
-
-                        <div className="space-y-2">
-                          <Label className="text-xs text-zinc-300">Mensagem da Oferta</Label>
-                          <Textarea
-                            rows={3}
-                            value={seq.message}
-                            onChange={(e) => {
-                              const updated = (config.downsell.startSequences ?? []).map((s) =>
-                                s.id === seq.id ? { ...s, message: e.target.value } : s
-                              );
-                              setConfig({
-                                ...config,
-                                downsell: { ...config.downsell, startSequences: updated },
-                              });
-                            }}
-                            className="bg-zinc-900 border-white/10 text-white placeholder:text-zinc-600"
-                            placeholder="Copy persuasiva de downsell..."
-                          />
-                        </div>
-
-                        <div className="grid gap-3 sm:grid-cols-2 bg-zinc-900/60 p-3 rounded-xl border border-white/5">
-                          <div>
-                            <Label className="text-[11px] text-zinc-400">Nome do Plano com Desconto</Label>
-                            <Input
-                              className="h-8 text-xs bg-black/50 border-white/10 text-white"
-                              value={seq.plans[0]?.name || ""}
-                              onChange={(e) => {
-                                const plans = [...seq.plans];
-                                if (plans[0]) plans[0].name = e.target.value;
-                                const updated = (config.downsell.startSequences ?? []).map((s) =>
-                                  s.id === seq.id ? { ...s, plans } : s
-                                );
-                                setConfig({
-                                  ...config,
-                                  downsell: { ...config.downsell, startSequences: updated },
-                                });
-                              }}
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-[11px] text-zinc-400">Preço com Desconto (R$)</Label>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              className="h-8 text-xs bg-black/50 border-white/10 text-white font-bold text-amber-400"
-                              value={seq.plans[0]?.discountPrice || 0}
-                              onChange={(e) => {
-                                const plans = [...seq.plans];
-                                if (plans[0]) plans[0].discountPrice = Number(e.target.value);
-                                const updated = (config.downsell.startSequences ?? []).map((s) =>
-                                  s.id === seq.id ? { ...s, plans } : s
-                                );
-                                setConfig({
-                                  ...config,
-                                  downsell: { ...config.downsell, startSequences: updated },
-                                });
-                              }}
-                            />
-                          </div>
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                )}
-              </div>
-              )}
-
-              {/* ÁREA 2: DOWNSELL DE PIX PENDENTE (PIX GERADO SEM PAGAMENTO) */}
-              {downsellSubTab === "pix" && (
-              <div className="space-y-5 rounded-2xl border border-red-500/30 bg-red-950/10 p-5 shadow-lg">
-                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-red-500/20 pb-3">
-                  <div>
-                    <div className="flex items-center gap-2">
-                      <span className="flex size-6 items-center justify-center rounded-lg bg-red-500/20 text-red-400 text-xs font-bold">
-                        2
-                      </span>
-                      <h3 className="font-bold text-base text-red-200">
-                        Área 2: Downsell de PIX Pendente (PIX Gerado sem Pagamento)
-                      </h3>
-                      <Badge variant="outline" className="border-red-500/40 text-red-400 text-[10px]">
-                        {config.downsell.pixSequences?.length ?? 0}/20
-                      </Badge>
-                    </div>
-                    <p className="text-xs text-zinc-400 mt-1">
-                      Disparado quando o lead escolheu o plano e gerou a chave PIX, mas NÃO efetuou o pagamento.
-                    </p>
-                  </div>
-
-                  <Button
-                    size="sm"
-                    disabled={(config.downsell.pixSequences?.length ?? 0) >= 20}
-                    onClick={() => {
-                      const current = config.downsell.pixSequences ?? [];
-                      if (current.length >= 20) return toast.error("Limite máximo de 20 sequências atingido.");
-                      const newSeq: SequenceStep = {
-                        id: `down-pix-${Date.now()}`,
-                        title: `Downsell PIX Pendente #${current.length + 1}`,
-                        enabled: true,
-                        triggerType: "pix_pending",
-                        delayValue: 30 * (current.length + 1),
-                        delayUnit: "minutes",
-                        targetBots: ["all"],
-                        media: [],
-                        mediaMode: "separated",
-                        message: "Notamos que seu PIX está quase expirando! Para liberar seu acesso agora, reduzi para este valor especial:",
-                        discountType: "fixed",
-                        discountValue: 5,
-                        plans: [
-                          {
-                            id: `p-pix-${Date.now()}`,
-                            name: "PIX COM SUPER DESCONTO",
-                            duration: "Vitalício",
-                            originalPrice: 12.99,
-                            discountPrice: 7.99,
-                          },
-                        ],
-                      };
-                      const updated = [...current, newSeq];
-                      setConfig({
-                        ...config,
-                        downsell: {
-                          ...config.downsell,
-                          pixSequences: updated,
-                          sequences: [...(config.downsell.startSequences ?? []), ...updated],
-                        },
-                      });
-                      toast.success(`Sequência de PIX Pendente adicionada (${updated.length}/20)`);
-                    }}
-                    className="bg-gradient-to-r from-cyan-500 to-blue-600 hover:from-cyan-600 hover:to-blue-700 text-white font-semibold text-xs shadow-md shadow-cyan-950/40"
-                  >
-                    <Plus className="size-3.5 mr-1.5" /> Adicionar Sequência ({config.downsell.pixSequences?.length ?? 0}/20)
-                  </Button>
-                </div>
-
-                {(config.downsell.pixSequences ?? []).length === 0 ? (
-                  <p className="text-center py-6 text-zinc-500 text-xs">
-                    Nenhuma sequência de PIX Pendente configurada. Clique em Adicionar Sequência acima.
-                  </p>
-                ) : (
-                  <div className="space-y-4">
-                    {(config.downsell.pixSequences ?? []).map((seq, index) => (
-                      <div key={seq.id} className="space-y-4 rounded-xl border border-white/10 bg-black/40 p-5">
-                        <div className="flex items-center justify-between border-b border-white/5 pb-3">
-                          <div className="flex items-center gap-2">
-                            <span className="font-bold text-sm text-red-300">#{index + 1} {seq.title}</span>
-                            <Switch
-                              checked={seq.enabled}
-                              onCheckedChange={(checked) => {
-                                const updated = (config.downsell.pixSequences ?? []).map((s) =>
-                                  s.id === seq.id ? { ...s, enabled: checked } : s
-                                );
-                                setConfig({
-                                  ...config,
-                                  downsell: { ...config.downsell, pixSequences: updated },
-                                });
-                              }}
-                            />
-                          </div>
-                          <div className="flex flex-wrap items-center gap-2">
-                            <select
-                              className="rounded-md border border-cyan-500/30 bg-cyan-950/30 px-2 py-1 text-xs text-cyan-200"
-                              value={seq.discountType === "percent" ? String(seq.discountValue || 0) : "0"}
-                              onChange={(e) => {
-                                const pct = Number(e.target.value) || 0;
-                                const updated = (config.downsell.pixSequences ?? []).map((s) =>
-                                  s.id === seq.id
-                                    ? {
-                                        ...s,
-                                        discountType: (pct > 0 ? "percent" : "none") as "percent" | "none",
-                                        discountValue: pct,
-                                        plans: (s.plans || []).map((p) => {
-                                          const orig = Number(p.originalPrice || p.discountPrice) || 0;
-                                          const nextDisc =
-                                            pct > 0 ? Number((orig * (1 - pct / 100)).toFixed(2)) : orig;
-                                          return { ...p, originalPrice: orig, discountPrice: nextDisc };
-                                        }),
-                                      }
-                                    : s,
-                                );
-                                setConfig({
-                                  ...config,
-                                  downsell: {
-                                    ...config.downsell,
-                                    pixSequences: updated,
-                                    sequences: [...(config.downsell.startSequences ?? []), ...updated],
-                                  },
-                                });
-                              }}
-                            >
-                              <option value="0">Sem Desconto</option>
-                              <option value="5">5% OFF</option>
-                              <option value="10">10% OFF</option>
-                              <option value="15">15% OFF</option>
-                              <option value="20">20% OFF</option>
-                              <option value="25">25% OFF</option>
-                              <option value="30">30% OFF</option>
-                              <option value="40">40% OFF</option>
-                              <option value="50">50% OFF</option>
-                            </select>
-                            <div className="flex items-center gap-1.5">
-                              <Label className="text-xs text-zinc-400">Enviar:</Label>
-                              <Input
-                                type="number"
-                                className="w-16 h-8 text-xs bg-zinc-900 border-white/10"
-                                value={seq.delayValue}
-                                onChange={(e) => {
-                                  const updated = (config.downsell.pixSequences ?? []).map((s) =>
-                                    s.id === seq.id ? { ...s, delayValue: Number(e.target.value) } : s
-                                  );
-                                  setConfig({
-                                    ...config,
-                                    downsell: { ...config.downsell, pixSequences: updated },
-                                  });
-                                }}
-                              />
-                              <select
-                                className="rounded-md border border-white/10 bg-zinc-900 px-2 py-1 text-xs text-zinc-300"
-                                value={seq.delayUnit}
-                                onChange={(e) => {
-                                  const updated = (config.downsell.pixSequences ?? []).map((s) =>
-                                    s.id === seq.id ? { ...s, delayUnit: e.target.value as any } : s
-                                  );
-                                  setConfig({
-                                    ...config,
-                                    downsell: { ...config.downsell, pixSequences: updated },
-                                  });
+                                <Copy className="size-3.5" />
+                              </Button>
+                              <Button
+                                type="button"
+                                size="icon"
+                                variant="ghost"
+                                className="size-7 text-red-400 hover:text-red-300"
+                                title="Excluir sequência"
+                                onClick={() => {
+                                  updateDownsellList(activeList.filter((s) => s.id !== seq.id));
+                                  toast.success("Sequência removida");
                                 }}
                               >
-                                <option value="minutes">minutos</option>
-                                <option value="hours">horas</option>
-                                <option value="days">dias</option>
-                              </select>
+                                <Trash2 className="size-3.5" />
+                              </Button>
                             </div>
-                            <Button
-                              size="icon"
-                              variant="ghost"
-                              className="size-8 text-zinc-500 hover:text-red-400"
-                              onClick={() => {
-                                const updated = (config.downsell.pixSequences ?? []).filter((s) => s.id !== seq.id);
-                                setConfig({
-                                  ...config,
-                                  downsell: { ...config.downsell, pixSequences: updated },
-                                });
-                              }}
-                            >
-                              <Trash2 className="size-4" />
-                            </Button>
                           </div>
-                        </div>
 
-                        <FlowMediaUploader
-                          media={seq.media}
-                          mode={seq.mediaMode}
-                          onChange={(items) => {
-                            const updated = (config.downsell.pixSequences ?? []).map((s) =>
-                              s.id === seq.id ? { ...s, media: items } : s
-                            );
-                            setConfig({
-                              ...config,
-                              downsell: { ...config.downsell, pixSequences: updated },
-                            });
-                          }}
-                          maxItems={3}
-                        />
+                          {!isCollapsed && (
+                            <div className="border-t border-white/[0.06] p-4 space-y-4">
+                              <div className="space-y-1.5">
+                                <Label className="text-xs text-zinc-400">Mídias (até 3)</Label>
+                                <FlowMediaUploader
+                                  media={seq.media}
+                                  mode={seq.mediaMode}
+                                  onModeChange={(mode) =>
+                                    updateDownsellList(
+                                      activeList.map((s) => (s.id === seq.id ? { ...s, mediaMode: mode } : s)),
+                                    )
+                                  }
+                                  onChange={(items) =>
+                                    updateDownsellList(
+                                      activeList.map((s) => (s.id === seq.id ? { ...s, media: items } : s)),
+                                    )
+                                  }
+                                  maxItems={3}
+                                />
+                              </div>
 
-                        <div className="space-y-2">
-                          <Label className="text-xs text-zinc-300">Mensagem de Recuperação do PIX</Label>
-                          <Textarea
-                            rows={3}
-                            value={seq.message}
-                            onChange={(e) => {
-                              const updated = (config.downsell.pixSequences ?? []).map((s) =>
-                                s.id === seq.id ? { ...s, message: e.target.value } : s
-                              );
-                              setConfig({
-                                ...config,
-                                downsell: { ...config.downsell, pixSequences: updated },
-                              });
-                            }}
-                            className="bg-zinc-900 border-white/10 text-white placeholder:text-zinc-600"
-                            placeholder="Seu PIX está vencendo..."
-                          />
-                        </div>
+                              {/* Barra Enviar + Desconto */}
+                              <div className="rounded-lg border border-white/[0.08] bg-black/40 px-3.5 py-2.5 flex flex-wrap items-center gap-3">
+                                <div className="flex items-center gap-2">
+                                  <Clock className="size-3.5 text-zinc-400" />
+                                  <span className="text-xs text-zinc-400">Enviar:</span>
+                                  <select
+                                    className="rounded-md border border-white/10 bg-[#121218] px-2.5 py-1.5 text-xs text-white"
+                                    value={`${seq.delayValue}:${seq.delayUnit}`}
+                                    onChange={(e) => {
+                                      const [valStr, unit] = e.target.value.split(":");
+                                      updateDownsellList(
+                                        activeList.map((s) =>
+                                          s.id === seq.id
+                                            ? {
+                                                ...s,
+                                                delayValue: Number(valStr) || 5,
+                                                delayUnit: (unit || "minutes") as SequenceStep["delayUnit"],
+                                              }
+                                            : s,
+                                        ),
+                                      );
+                                    }}
+                                  >
+                                    <option value="2:minutes">2 minutos</option>
+                                    <option value="5:minutes">5 minutos</option>
+                                    <option value="10:minutes">10 minutos</option>
+                                    <option value="15:minutes">15 minutos</option>
+                                    <option value="20:minutes">20 minutos</option>
+                                    <option value="25:minutes">25 minutos</option>
+                                    <option value="30:minutes">30 minutos</option>
+                                    <option value="1:hours">1 hora</option>
+                                    <option value="2:hours">2 horas</option>
+                                    <option value="6:hours">6 horas</option>
+                                    <option value="12:hours">12 horas</option>
+                                    <option value="24:hours">24 horas</option>
+                                  </select>
+                                </div>
 
-                        <div className="grid gap-3 sm:grid-cols-2 bg-zinc-900/60 p-3 rounded-xl border border-white/5">
-                          <div>
-                            <Label className="text-[11px] text-zinc-400">Nome do Plano Promocional</Label>
-                            <Input
-                              className="h-8 text-xs bg-black/50 border-white/10 text-white"
-                              value={seq.plans[0]?.name || ""}
-                              onChange={(e) => {
-                                const plans = [...seq.plans];
-                                if (plans[0]) plans[0].name = e.target.value;
-                                const updated = (config.downsell.pixSequences ?? []).map((s) =>
-                                  s.id === seq.id ? { ...s, plans } : s
-                                );
-                                setConfig({
-                                  ...config,
-                                  downsell: { ...config.downsell, pixSequences: updated },
-                                });
-                              }}
-                            />
-                          </div>
-                          <div>
-                            <Label className="text-[11px] text-zinc-400">Preço com Desconto Especial (R$)</Label>
-                            <Input
-                              type="number"
-                              step="0.01"
-                              className="h-8 text-xs bg-black/50 border-white/10 text-white font-bold text-red-400"
-                              value={seq.plans[0]?.discountPrice || 0}
-                              onChange={(e) => {
-                                const plans = [...seq.plans];
-                                if (plans[0]) plans[0].discountPrice = Number(e.target.value);
-                                const updated = (config.downsell.pixSequences ?? []).map((s) =>
-                                  s.id === seq.id ? { ...s, plans } : s
-                                );
-                                setConfig({
-                                  ...config,
-                                  downsell: { ...config.downsell, pixSequences: updated },
-                                });
-                              }}
-                            />
-                          </div>
+                                <div className="hidden sm:block h-5 w-px bg-white/10" />
+
+                                <div className="flex items-center gap-2">
+                                  <DollarSign className="size-3.5 text-zinc-400" />
+                                  <span className="text-xs text-zinc-400">Desconto:</span>
+                                  <select
+                                    className="rounded-md border border-white/10 bg-[#121218] px-2 py-1.5 text-xs text-white"
+                                    value={seq.discountType === "fixed" ? "fixed" : "percent"}
+                                    onChange={(e) => {
+                                      const nextType = e.target.value as "percent" | "fixed";
+                                      updateDownsellList(
+                                        activeList.map((s) =>
+                                          s.id === seq.id ? { ...s, discountType: nextType } : s,
+                                        ),
+                                      );
+                                    }}
+                                  >
+                                    <option value="percent">%</option>
+                                    <option value="fixed">R$</option>
+                                  </select>
+                                  {seq.discountType === "fixed" ? (
+                                    <Input
+                                      type="number"
+                                      step="0.01"
+                                      min="0"
+                                      value={seq.discountValue || 0}
+                                      onChange={(e) => {
+                                        const val = Number(e.target.value) || 0;
+                                        updateDownsellList(
+                                          activeList.map((s) =>
+                                            s.id === seq.id
+                                              ? {
+                                                  ...s,
+                                                  discountValue: val,
+                                                  plans: (s.plans ?? []).map((p) => {
+                                                    const orig = Number(p.originalPrice || p.discountPrice) || 0;
+                                                    return {
+                                                      ...p,
+                                                      originalPrice: orig,
+                                                      discountPrice: Math.max(1, Number((orig - val).toFixed(2))),
+                                                    };
+                                                  }),
+                                                }
+                                              : s,
+                                          ),
+                                        );
+                                      }}
+                                      className="w-20 h-8 text-xs bg-[#121218] border-white/10 text-white"
+                                    />
+                                  ) : (
+                                    <select
+                                      className="rounded-md border border-white/10 bg-[#121218] px-2.5 py-1.5 text-xs text-white"
+                                      value={seq.discountType === "percent" ? String(seq.discountValue || 0) : "0"}
+                                      onChange={(e) => {
+                                        const pct = Number(e.target.value) || 0;
+                                        updateDownsellList(
+                                          activeList.map((s) =>
+                                            s.id === seq.id
+                                              ? {
+                                                  ...s,
+                                                  discountType: (pct > 0 ? "percent" : "none") as "percent" | "none",
+                                                  discountValue: pct,
+                                                  plans: (s.plans ?? []).map((p) => {
+                                                    const orig = Number(p.originalPrice || p.discountPrice) || 0;
+                                                    const nextDisc =
+                                                      pct > 0 ? Number((orig * (1 - pct / 100)).toFixed(2)) : orig;
+                                                    return { ...p, originalPrice: orig, discountPrice: nextDisc };
+                                                  }),
+                                                }
+                                              : s,
+                                          ),
+                                        );
+                                      }}
+                                    >
+                                      <option value="0">Sem</option>
+                                      <option value="5">5%</option>
+                                      <option value="10">10%</option>
+                                      <option value="15">15%</option>
+                                      <option value="20">20%</option>
+                                      <option value="25">25%</option>
+                                      <option value="30">30%</option>
+                                      <option value="40">40%</option>
+                                      <option value="50">50%</option>
+                                    </select>
+                                  )}
+                                </div>
+                              </div>
+
+                              {/* Mensagem * */}
+                              <div className="space-y-2">
+                                <Label className="text-xs text-zinc-300">
+                                  Mensagem <span className="text-red-400">*</span>
+                                </Label>
+                                <TelegramFormattingToolbar
+                                  currentText={seq.message}
+                                  onChange={(next) =>
+                                    updateDownsellList(
+                                      activeList.map((s) => (s.id === seq.id ? { ...s, message: next } : s)),
+                                    )
+                                  }
+                                />
+                                <Textarea
+                                  rows={6}
+                                  maxLength={4000}
+                                  value={seq.message}
+                                  onChange={(e) =>
+                                    updateDownsellList(
+                                      activeList.map((s) =>
+                                        s.id === seq.id ? { ...s, message: e.target.value } : s,
+                                      ),
+                                    )
+                                  }
+                                  placeholder="Digite a mensagem deste Downsell..."
+                                  className="bg-black/50 border-white/10 text-xs text-white leading-relaxed"
+                                />
+                                <p className="text-[11px] text-zinc-500">
+                                  {seq.message.length}/4000 caracteres
+                                </p>
+                              </div>
+
+                              {/* Planos da Oferta + Criar planos */}
+                              <div className="border-t border-white/[0.06] pt-4 space-y-3">
+                                <div className="flex items-center justify-between">
+                                  <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                                    <Package className="size-3.5 text-blue-400" /> Planos da Oferta
+                                  </span>
+                                  <div className="flex items-center gap-2">
+                                    <span className="text-xs text-zinc-400">Criar planos</span>
+                                    <Switch
+                                      checked={isCustomMode}
+                                      onCheckedChange={(checked) =>
+                                        setCustomPlansMode((prev) => ({ ...prev, [seq.id]: checked }))
+                                      }
+                                    />
+                                  </div>
+                                </div>
+
+                                {!isCustomMode ? (
+                                  <div className="grid gap-2 sm:grid-cols-2">
+                                    {config.plans.items.map((fp) => {
+                                      const orig = Number(fp.price) || 0;
+                                      const discVal = Number(seq.discountValue || 0);
+                                      const finalPrice =
+                                        seq.discountType === "percent" && discVal > 0
+                                          ? Number((orig * (1 - discVal / 100)).toFixed(2))
+                                          : seq.discountType === "fixed" && discVal > 0
+                                          ? Math.max(1, Number((orig - discVal).toFixed(2)))
+                                          : orig;
+                                      const isAttached = (seq.plans ?? []).some((p) => p.name === fp.name);
+                                      return (
+                                        <button
+                                          key={fp.id}
+                                          type="button"
+                                          onClick={() => {
+                                            const currentPlans = seq.plans ?? [];
+                                            const nextPlans = isAttached
+                                              ? currentPlans.filter((p) => p.name !== fp.name)
+                                              : [
+                                                  ...currentPlans,
+                                                  {
+                                                    id: `ds-fp-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                                    name: fp.name,
+                                                    duration: fp.duration || "Vitalício",
+                                                    originalPrice: orig,
+                                                    discountPrice: finalPrice,
+                                                  },
+                                                ];
+                                            updateDownsellList(
+                                              activeList.map((s) =>
+                                                s.id === seq.id ? { ...s, plans: nextPlans } : s,
+                                              ),
+                                            );
+                                          }}
+                                          className={`flex items-center justify-between rounded-lg border px-3 py-2 text-left text-xs transition ${
+                                            isAttached
+                                              ? "border-blue-500 bg-blue-500/15 text-white"
+                                              : "border-white/10 bg-black/40 text-zinc-300 hover:border-white/25"
+                                          }`}
+                                        >
+                                          <div>
+                                            <p className="font-semibold">{fp.name}</p>
+                                            <p className="text-[11px] text-zinc-400">
+                                              R$ {finalPrice.toFixed(2).replace(".", ",")}
+                                            </p>
+                                          </div>
+                                          {isAttached ? (
+                                            <Check className="size-4 text-blue-400" />
+                                          ) : (
+                                            <Plus className="size-3.5 text-zinc-500" />
+                                          )}
+                                        </button>
+                                      );
+                                    })}
+                                  </div>
+                                ) : (
+                                  <div className="space-y-2.5">
+                                    {(seq.plans ?? []).map((dsPlan, dsIdx) => (
+                                      <div
+                                        key={dsPlan.id || dsIdx}
+                                        className="grid gap-2 sm:grid-cols-[1.4fr_110px_110px_110px_32px] items-end rounded-lg border border-white/[0.08] bg-black/40 p-2.5"
+                                      >
+                                        <div>
+                                          <Label className="text-[10px] text-zinc-400">Nome do Plano *</Label>
+                                          <Input
+                                            className="h-8 text-xs bg-[#121218] border-white/10 text-white"
+                                            value={dsPlan.name}
+                                            onChange={(e) => {
+                                              const currentPlans = (seq.plans ?? []).map((p, i) =>
+                                                i === dsIdx ? { ...p, name: e.target.value } : p,
+                                              );
+                                              updateDownsellList(
+                                                activeList.map((s) =>
+                                                  s.id === seq.id ? { ...s, plans: currentPlans } : s,
+                                                ),
+                                              );
+                                            }}
+                                          />
+                                        </div>
+                                        <div>
+                                          <Label className="text-[10px] text-zinc-400">Duração</Label>
+                                          <Input
+                                            className="h-8 text-xs bg-[#121218] border-white/10 text-white"
+                                            value={dsPlan.duration || ""}
+                                            placeholder="Vitalício"
+                                            onChange={(e) => {
+                                              const currentPlans = (seq.plans ?? []).map((p, i) =>
+                                                i === dsIdx ? { ...p, duration: e.target.value } : p,
+                                              );
+                                              updateDownsellList(
+                                                activeList.map((s) =>
+                                                  s.id === seq.id ? { ...s, plans: currentPlans } : s,
+                                                ),
+                                              );
+                                            }}
+                                          />
+                                        </div>
+                                        <div>
+                                          <Label className="text-[10px] text-zinc-400">Preço Original (R$)</Label>
+                                          <Input
+                                            type="number"
+                                            step="0.01"
+                                            className="h-8 text-xs bg-[#121218] border-white/10 text-zinc-300"
+                                            value={dsPlan.originalPrice}
+                                            onChange={(e) => {
+                                              const currentPlans = (seq.plans ?? []).map((p, i) =>
+                                                i === dsIdx ? { ...p, originalPrice: Number(e.target.value) } : p,
+                                              );
+                                              updateDownsellList(
+                                                activeList.map((s) =>
+                                                  s.id === seq.id ? { ...s, plans: currentPlans } : s,
+                                                ),
+                                              );
+                                            }}
+                                          />
+                                        </div>
+                                        <div>
+                                          <Label className="text-[10px] text-zinc-400">Preço c/ Desconto (R$) *</Label>
+                                          <Input
+                                            type="number"
+                                            step="0.01"
+                                            className="h-8 text-xs bg-[#121218] border-white/10 font-bold text-emerald-400"
+                                            value={dsPlan.discountPrice}
+                                            onChange={(e) => {
+                                              const currentPlans = (seq.plans ?? []).map((p, i) =>
+                                                i === dsIdx ? { ...p, discountPrice: Number(e.target.value) } : p,
+                                              );
+                                              updateDownsellList(
+                                                activeList.map((s) =>
+                                                  s.id === seq.id ? { ...s, plans: currentPlans } : s,
+                                                ),
+                                              );
+                                            }}
+                                          />
+                                        </div>
+                                        <Button
+                                          type="button"
+                                          size="icon"
+                                          variant="ghost"
+                                          onClick={() => {
+                                            const currentPlans = (seq.plans ?? []).filter((_, i) => i !== dsIdx);
+                                            updateDownsellList(
+                                              activeList.map((s) =>
+                                                s.id === seq.id ? { ...s, plans: currentPlans } : s,
+                                              ),
+                                            );
+                                          }}
+                                          className="size-8 text-red-400 hover:text-red-300"
+                                        >
+                                          <Trash2 className="size-3.5" />
+                                        </Button>
+                                      </div>
+                                    ))}
+                                    <Button
+                                      type="button"
+                                      size="sm"
+                                      variant="outline"
+                                      className="h-8 text-xs border-white/10"
+                                      onClick={() => {
+                                        const nextPlan = {
+                                          id: `ds-p-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`,
+                                          name: "Oferta Especial",
+                                          duration: "Vitalício",
+                                          originalPrice: 29.9,
+                                          discountPrice: 14.9,
+                                        };
+                                        updateDownsellList(
+                                          activeList.map((s) =>
+                                            s.id === seq.id ? { ...s, plans: [...(s.plans ?? []), nextPlan] } : s,
+                                          ),
+                                        );
+                                      }}
+                                    >
+                                      <Plus className="size-3.5 mr-1" /> Adicionar plano exclusivo
+                                    </Button>
+                                  </div>
+                                )}
+                              </div>
+
+                              {/* Entrega Personalizada opcional */}
+                              <div className="space-y-1.5 pt-1">
+                                <Label className="text-[11px] text-zinc-400">
+                                  Entrega Personalizada (opcional — deixe vazio para usar a do Downsell)
+                                </Label>
+                                <Input
+                                  value={seq.deliveryDestination || ""}
+                                  onChange={(e) =>
+                                    updateDownsellList(
+                                      activeList.map((s) =>
+                                        s.id === seq.id ? { ...s, deliveryDestination: e.target.value } : s,
+                                      ),
+                                    )
+                                  }
+                                  placeholder="Usar entrega padrão do Downsell"
+                                  className="h-8 text-xs bg-black/50 border-white/10 text-white"
+                                />
+                              </div>
+                            </div>
+                          )}
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
-                )}
+                </div>
               </div>
-            )}
-            </div>
-          )}
+            );
+          })()}
 
           {/* ABA ORDER BUMP */}
           {activeTab === "orderBump" && (

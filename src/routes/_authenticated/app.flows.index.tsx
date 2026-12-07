@@ -19,7 +19,6 @@ import {
   Download,
   Upload,
   Share2,
-  Store,
   LayoutList,
   Clock,
   Sparkles,
@@ -27,7 +26,7 @@ import {
 import { supabase } from "@/integrations/supabase/client";
 import { useBots } from "./app.bots";
 import { duplicateFlow } from "@/lib/flow.functions";
-import { exportFlow, importFlow, shareFlow, publishToMarketplace } from "@/lib/flow-share.functions";
+import { exportFlow, importFlow, shareFlow } from "@/lib/flow-share.functions";
 import { defaultAdvancedConfig } from "@/lib/flow-advanced";
 import { PageHeader, EmptyState } from "@/components/app/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -54,7 +53,7 @@ export const Route = createFileRoute("/_authenticated/app/flows/")({
       {
         name: "description",
         content:
-          "Crie fluxos no modo simples por páginas ou no editor visual avançado, com exportação, importação e marketplace.",
+          "Crie e gerencie seus funis de vendas no Telegram com boas-vindas, planos, upsell, downsell e PIX.",
       },
       { property: "og:title", content: "Fluxos | CASH BOT" },
       { property: "og:description", content: "Fluxos simples e avançados para vendas no Telegram com PIX." },
@@ -100,10 +99,8 @@ function FlowsPage() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [botId, setBotId] = useState("");
-  const [modeChoice, setModeChoice] = useState<"simple" | "n8n" | "ia">("simple");
-  const [n8nWebhookUrl, setN8nWebhookUrl] = useState("");
 
-  const [filter, setFilter] = useState<"live" | "standard" | "n8n" | "archived">("live");
+  const [filter, setFilter] = useState<"live" | "archived">("live");
 
   const [importOpen, setImportOpen] = useState(false);
   const [importBotId, setImportBotId] = useState("");
@@ -112,8 +109,6 @@ function FlowsPage() {
 
   const [shareFlowRow, setShareFlowRow] = useState<FlowRow | null>(null);
   const [shareCode, setShareCode] = useState<string | null>(null);
-  const [publishTitle, setPublishTitle] = useState("");
-  const [publishSummary, setPublishSummary] = useState("");
 
   const { data, isLoading } = useQuery({
     queryKey: ["flows-overview"],
@@ -157,17 +152,9 @@ function FlowsPage() {
         .parse({ name, description: description.trim() || undefined, botId });
       const { data: userData } = await supabase.auth.getUser();
       if (!userData.user) throw new Error("Sessão expirada");
-      const targetMode: FlowMode = modeChoice === "n8n" ? "advanced" : "simple";
+      const targetMode: FlowMode = "simple";
       const baseCfg: any = defaultAdvancedConfig();
       baseCfg.bots.linkedBots = [parsed.botId];
-      if (modeChoice === "n8n") {
-        baseCfg.n8n = {
-          enabled: Boolean(n8nWebhookUrl.trim()),
-          webhookUrl: n8nWebhookUrl.trim(),
-          secretHeader: "",
-          events: ["start", "pix_generated", "payment_approved"],
-        };
-      }
       const { data: flow, error } = await supabase
         .from("flows")
         .insert({
@@ -183,21 +170,16 @@ function FlowsPage() {
         .maybeSingle();
       if (error) throw error;
 
-      return { flowId: flow?.id ?? null, targetMode };
+      return { flowId: flow?.id ?? null };
     },
     onSuccess: (res) => {
       toast.success("Fluxo criado");
       setOpen(false);
       setName("");
       setDescription("");
-      setN8nWebhookUrl("");
       qc.invalidateQueries({ queryKey: ["flows-overview"] });
       if (!res?.flowId) return;
-      if (res.targetMode === "advanced") {
-        navigate({ to: "/app/flows/$flowId", params: { flowId: res.flowId } });
-      } else {
-        navigate({ to: "/app/flows/$flowId/simple", params: { flowId: res.flowId } });
-      }
+      navigate({ to: "/app/flows/$flowId/simple", params: { flowId: res.flowId } });
     },
 
     onError: (e: Error) => toast.error(e.message),
@@ -263,21 +245,6 @@ function FlowsPage() {
     onError: (e: Error) => toast.error(e.message),
   });
 
-  const publish = useMutation({
-    mutationFn: async (flowId: string) => {
-      const result = await publishToMarketplace({
-        data: { flowId, title: publishTitle.trim(), summary: publishSummary.trim() || undefined, category: "geral" },
-      });
-      if (!result.ok) throw new Error(result.message);
-    },
-    onSuccess: () => {
-      toast.success("Enviado para o marketplace");
-      setPublishTitle("");
-      setPublishSummary("");
-    },
-    onError: (e: Error) => toast.error(e.message),
-  });
-
   const runImport = useMutation({
     mutationFn: async () => {
       if (!importBotId) throw new Error("Escolha o bot de destino");
@@ -317,22 +284,16 @@ function FlowsPage() {
 
   const allFlows = data?.flows ?? [];
   const liveFlows = allFlows.filter((f) => f.status !== "archived");
-  const standardCount = liveFlows.filter((f) => f.mode === "simple").length;
-  const n8nCount = liveFlows.filter((f) => f.mode === "advanced").length;
   const linkedCount = liveFlows.filter((f) => Boolean(f.bot_id)).length;
 
   const flows = allFlows.filter((f) => {
     if (filter === "archived") return f.status === "archived";
-    if (f.status === "archived") return false;
-    if (filter === "standard") return f.mode === "simple";
-    if (filter === "n8n") return f.mode === "advanced";
-    return true;
+    return f.status !== "archived";
   });
 
   const metrics = [
     { label: "Vinculados", value: String(linkedCount), icon: Workflow },
-    { label: "Fluxos Padrão", value: String(standardCount), icon: LayoutList },
-    { label: "Fluxos n8n", value: String(n8nCount), icon: Sparkles },
+    { label: "Fluxos Ativos", value: String(liveFlows.length), icon: LayoutList },
     { label: "Total de Leads", value: String(data?.leads.length ?? 0), icon: Users },
     { label: "Conversões", value: String(data?.conversions ?? 0), icon: Target },
     { label: "Receita", value: formatBRL(data?.revenue ?? 0), icon: Wallet },
@@ -342,14 +303,9 @@ function FlowsPage() {
     <div>
       <PageHeader
         title="Meus Fluxos"
-        description="Gerencie seus Fluxos Padrão (funil completo de 13 seções) e Fluxos n8n (Webhook + Canvas Visual)."
+        description="Crie e gerencie seus funis de vendas no Telegram com boas-vindas, planos, upsell, downsell e PIX."
         action={
           <div className="flex flex-wrap gap-2">
-            <Button variant="secondary" asChild>
-              <Link to="/app/marketplace">
-                <Store /> Marketplace
-              </Link>
-            </Button>
             <Button variant="secondary" onClick={() => setImportOpen(true)} disabled={(bots?.length ?? 0) === 0}>
               <Upload /> Importar Fluxo
             </Button>
@@ -360,7 +316,7 @@ function FlowsPage() {
         }
       />
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-6">
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-5">
         {metrics.map((m) => (
           <div key={m.label} className="panel p-5">
             <div className="flex items-center justify-between">
@@ -379,20 +335,6 @@ function FlowsPage() {
       <div className="mt-6 flex flex-wrap items-center gap-2">
         <Button variant={filter === "live" ? "default" : "secondary"} size="sm" onClick={() => setFilter("live")}>
           Todos ({liveFlows.length})
-        </Button>
-        <Button
-          variant={filter === "standard" ? "default" : "secondary"}
-          size="sm"
-          onClick={() => setFilter("standard")}
-        >
-          Fluxo Padrão ({standardCount})
-        </Button>
-        <Button
-          variant={filter === "n8n" ? "default" : "secondary"}
-          size="sm"
-          onClick={() => setFilter("n8n")}
-        >
-          Fluxos n8n ({n8nCount})
         </Button>
         <Button
           variant={filter === "archived" ? "default" : "secondary"}
@@ -443,9 +385,6 @@ function FlowsPage() {
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         <Badge variant={statusVariant[flow.status]}>{statusLabels[flow.status]}</Badge>
-                        <Badge variant={flow.mode === "simple" ? "secondary" : "outline"} className="text-[10px]">
-                          {flow.mode === "simple" ? "Fluxo Padrão" : "Fluxo n8n"}
-                        </Badge>
                       </div>
                     </div>
 
@@ -481,39 +420,20 @@ function FlowsPage() {
                   </div>
 
                   <div className="mt-4 flex flex-wrap items-center gap-2 pt-3 border-t border-white/5">
-                    {flow.mode === "advanced" ? (
-                      <Button
-                        asChild
-                        size="sm"
-                        className="bg-gradient-to-r from-violet-600 to-cyan-500 text-white font-bold"
-                      >
-                        <Link to="/app/flows/$flowId" params={{ flowId: flow.id }}>
-                          <PencilLine className="size-3.5 mr-1" /> Editar Fluxo n8n
-                        </Link>
-                      </Button>
-                    ) : (
-                      <Button
-                        asChild
-                        size="sm"
-                        className="bg-gradient-to-r from-[#1049B8] to-[#38BDF8] text-white font-bold"
-                      >
-                        <Link to="/app/flows/$flowId/simple" params={{ flowId: flow.id }}>
-                          <LayoutList className="size-3.5 mr-1" /> Editar Fluxo
-                        </Link>
-                      </Button>
-                    )}
+                    <Button
+                      asChild
+                      size="sm"
+                      className="bg-gradient-to-r from-[#1049B8] to-[#38BDF8] text-white font-bold"
+                    >
+                      <Link to="/app/flows/$flowId/simple" params={{ flowId: flow.id }}>
+                        <LayoutList className="size-3.5 mr-1" /> Editar Fluxo
+                      </Link>
+                    </Button>
                     <Button asChild size="sm" variant="outline" className="border-white/10">
                       <Link to="/app/remarketing">
                         <Clock className="size-3.5 mr-1 text-amber-400" /> Remarketing
                       </Link>
                     </Button>
-                    {flow.mode === "advanced" ? (
-                      <Button asChild size="sm" variant="secondary">
-                        <Link to="/app/flows/$flowId/simple" params={{ flowId: flow.id }}>
-                          <LayoutList className="size-3.5 mr-1" /> Config Padrão
-                        </Link>
-                      </Button>
-                    ) : null}
 
                     <Button
                       size="sm"
@@ -537,7 +457,6 @@ function FlowsPage() {
                       onClick={() => {
                         setShareFlowRow(flow);
                         setShareCode(flow.share_code);
-                        setPublishTitle(flow.name);
                       }}
                     >
                       <Share2 /> Compartilhar
@@ -614,59 +533,6 @@ function FlowsPage() {
                 placeholder="Ex: Funil VIP Mensal"
                 className="bg-black/50 border-white/10"
               />
-            </div>
-
-            <div className="space-y-2">
-              <Label>Modo de Criação</Label>
-              <div className="grid gap-3 sm:grid-cols-3">
-                {(
-                  [
-                    {
-                      id: "simple",
-                      title: "Fluxo Padrão",
-                      desc: "Funil completo de 13 seções: boas-vindas, planos, upsell, downsell, order bump e PIX.",
-                    },
-                    {
-                      id: "n8n",
-                      title: "Fluxo n8n",
-                      desc: "Integração via Webhook n8n + canvas visual por nós para automações externas.",
-                    },
-                    {
-                      id: "ia",
-                      title: "Modo IA",
-                      desc: "Funil conversacional pré-configurado para atendimento rápido e conversão.",
-                    },
-                  ] as const
-                ).map((m) => (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setModeChoice(m.id)}
-                    className={`rounded-xl border p-3 text-left transition ${
-                      modeChoice === m.id
-                        ? "border-cyan-400 bg-cyan-500/15 shadow-sm"
-                        : "border-white/10 bg-black/40 hover:border-white/25"
-                    }`}
-                  >
-                    <p className="font-bold text-sm text-white">{m.title}</p>
-                    <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">{m.desc}</p>
-                  </button>
-                ))}
-              </div>
-              {modeChoice === "n8n" && (
-                <div className="mt-3 space-y-1.5 rounded-xl border border-violet-500/30 bg-violet-950/20 p-3">
-                  <Label htmlFor="n8n-create-url" className="text-xs text-violet-200">
-                    Webhook URL do n8n (opcional — pode configurar depois)
-                  </Label>
-                  <Input
-                    id="n8n-create-url"
-                    value={n8nWebhookUrl}
-                    onChange={(e) => setN8nWebhookUrl(e.target.value)}
-                    placeholder="https://seu-n8n.dominio.com/webhook/cashbot"
-                    className="bg-black/60 border-white/10 font-mono text-xs"
-                  />
-                </div>
-              )}
             </div>
 
             <div className="space-y-2">
@@ -811,31 +677,6 @@ function FlowsPage() {
                   </Button>
                 ) : null}
               </div>
-            </div>
-
-            <div className="space-y-3 rounded-xl border border-border bg-surface/60 p-4">
-              <p className="font-display text-sm font-bold">Publicar no marketplace</p>
-              <Input
-                value={publishTitle}
-                maxLength={80}
-                onChange={(e) => setPublishTitle(e.target.value)}
-                placeholder="Título do modelo"
-              />
-              <Textarea
-                rows={2}
-                maxLength={280}
-                value={publishSummary}
-                onChange={(e) => setPublishSummary(e.target.value)}
-                placeholder="Resumo do que este funil faz"
-              />
-              <Button
-                size="sm"
-                variant="secondary"
-                disabled={publish.isPending || publishTitle.trim().length < 3 || !shareFlowRow}
-                onClick={() => shareFlowRow && publish.mutate(shareFlowRow.id)}
-              >
-                <Store /> Enviar para aprovação
-              </Button>
             </div>
           </div>
           <DialogFooter>

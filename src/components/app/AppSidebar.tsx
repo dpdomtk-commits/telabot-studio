@@ -10,10 +10,8 @@ import {
   Network,
   Settings,
   Clock,
-  Store,
   ShieldCheck,
   LogOut,
-  Image as ImageIcon,
 } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import {
@@ -40,8 +38,6 @@ type SidebarNavItem = {
     | "/app/flows"
     | "/app/leads"
     | "/app/remarketing"
-    | "/app/media"
-    | "/app/marketplace"
     | "/app/settings";
   icon: typeof LayoutDashboard;
   badge?: string;
@@ -64,8 +60,6 @@ const automationItems: readonly SidebarNavItem[] = [
     icon: Clock,
     badge: "HOT",
   },
-  { title: "Mídias & Cache", subtitle: "Biblioteca file_id", url: "/app/media", icon: ImageIcon },
-  { title: "Marketplace", subtitle: "Templates prontos", url: "/app/marketplace", icon: Store },
 ];
 
 const systemItems: readonly SidebarNavItem[] = [
@@ -128,7 +122,7 @@ export function AppSidebar({ isAdmin }: { isAdmin: boolean }) {
       <SidebarHeader className="px-3 py-4 border-b border-white/5">
         <Link to="/app/dashboard" className="flex items-center gap-2.5 truncate font-serif text-base font-bold">
           <img
-            src="/cashbot-emblem.png?v=5"
+            src="/cashbot-emblem.png?v=6"
             alt="CASH BOT"
             className="size-10 shrink-0 rounded-full object-cover drop-shadow-[0_0_10px_rgba(6,182,212,0.35)]"
           />
