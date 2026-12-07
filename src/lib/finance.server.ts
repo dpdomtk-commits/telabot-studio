@@ -81,44 +81,7 @@ export async function createPixCharge(input: CreateChargeInput) {
         existing.provider === "omegapay" &&
         existing.amount_cents === input.amountCents
       ) {
-        try {
-          const { logActivity, notify } = await import("@/lib/telegram.server");
-          const amountFormatted = (existing.amount_cents / 100).toFixed(2).replace(".", ",");
-          const desc =
-            existing.product_name ||
-            existing.description ||
-            input.productName ||
-            input.description ||
-            "Plano";
-
-          await Promise.race([
-            Promise.allSettled([
-              logActivity(
-                input.userId,
-                "pagamento",
-                `PIX gerado - R$ ${amountFormatted} (${desc})`,
-                existing.id,
-                {
-                  lead_id: input.leadId ?? null,
-                  amount_cents: existing.amount_cents,
-                  description: desc,
-                  status: "pending",
-                },
-              ),
-              notify(
-                input.userId,
-                "info",
-                `⏳ Venda Gerada!`,
-                `Novo pedido de R$ ${amountFormatted} aguardando pagamento (${desc}).`,
-                "payment",
-                existing.id,
-              ),
-            ]),
-            new Promise((resolve) => setTimeout(resolve, 1200)),
-          ]);
-        } catch (reuseNotifyErr) {
-          console.warn("[createPixCharge-reuse-notify-warn]", reuseNotifyErr);
-        }
+        // Reutiliza o PIX pendente sem disparar notificação duplicada do mesmo pedido
         return existing;
       }
       if (existing) {

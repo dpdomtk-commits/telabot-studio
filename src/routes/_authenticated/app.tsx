@@ -9,6 +9,7 @@ import { PwaInstallButton } from "@/components/pwa/PwaInstallButton";
 import { supabase } from "@/integrations/supabase/client";
 import { syncAllUserBotsWebhooks } from "@/lib/bot.functions";
 import {
+  claimSaleNotificationKey,
   playCashRegisterSound,
   subscribeDeviceToWebPush,
   triggerSaleNotification,
@@ -186,31 +187,21 @@ function AppLayout() {
             }
             seededNotificationsRef.current = true;
           } else {
+            let hasNewNotif = false;
             for (const n of notifRows) {
               if (seenSet.has(n.id)) continue;
               seenSet.add(n.id);
-              const isPaymentEvent =
-                n.entity === "payment" ||
-                /venda|pedido|pagamento|pix|stripe/i.test(`${n.title} ${n.body ?? ""}`);
-              if (isPaymentEvent) {
+              hasNewNotif = true;
+              // Eventos de pagamento já são alertados pela tabela `payments` (evita notificação duplicada)
+              if (n.entity !== "payment" && n.entity_id) {
                 const notifType = n.type === "success" ? "approved" : "generated";
-                const alerted = triggerSaleNotification({
-                  id: n.entity_id || n.id,
-                  type: notifType,
-                  amountFormatted: n.title,
-                  productName: n.body ?? undefined,
-                });
-                if (alerted) {
-                  if (notifType === "approved") {
-                    toast.success(n.body || n.title, { duration: 6000 });
-                  } else {
-                    toast.info(n.body || n.title, { duration: 5000 });
-                  }
-                  qc.invalidateQueries({ queryKey: ["notifications"] });
-                  qc.invalidateQueries({ queryKey: ["finance"] });
-                  qc.invalidateQueries({ queryKey: ["payments"] });
+                if (claimSaleNotificationKey(`${n.entity_id}:${notifType}`)) {
+                  toast.info(n.body || n.title, { duration: 5000 });
                 }
               }
+            }
+            if (hasNewNotif) {
+              qc.invalidateQueries({ queryKey: ["notifications"] });
             }
           }
         }
@@ -233,14 +224,24 @@ function AppLayout() {
 
     const handleSwMessage = (event: MessageEvent) => {
       if (event.data?.type === "PUSH_SALE_RECEIVED") {
-        playCashRegisterSound().catch(() => undefined);
-        const p = event.data.payload as { title?: string; body?: string } | undefined;
-        if (p?.title || p?.body) {
-          toast.info(p.body || p.title || "Novo evento de pagamento no CASHBOT", { duration: 5000 });
+        const p = event.data.payload as { title?: string; body?: string; tag?: string } | undefined;
+        // Extrai chave determinística da tag (`cashbot-approved-<id>` ou `cashbot-generated-<id>`) para não duplicar com o listener `payments`
+        const match = p?.tag?.match(/^cashbot-(approved|generated)-(.+)$/);
+        const dedupKey = match ? `${match[2]}:${match[1]}` : p?.tag || "";
+        if (!dedupKey || claimSaleNotificationKey(dedupKey)) {
+          playCashRegisterSound().catch(() => undefined);
+          if (p?.title || p?.body) {
+            if (match?.[1] === "approved") {
+              toast.success(p.body || p.title || "💸 Venda Aprovada!", { duration: 6000 });
+            } else {
+              toast.info(p.body || p.title || "⏳ Nova venda gerada!", { duration: 5000 });
+            }
+          }
         }
         qc.invalidateQueries({ queryKey: ["notifications"] });
         qc.invalidateQueries({ queryKey: ["finance"] });
         qc.invalidateQueries({ queryKey: ["payments"] });
+        qc.invalidateQueries({ queryKey: ["header-revenue-goal"] });
       }
     };
     if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {
@@ -277,31 +278,12 @@ function AppLayout() {
           table: "notifications",
         },
         (payload: any) => {
+          // Atualiza o sininho em tempo real sem disparar 2º toast/notificação duplicada (já alertada em `payments`)
+          const rec = payload.new;
+          if (rec?.id) seenNotificationIdsRef.current.add(rec.id);
           qc.invalidateQueries({ queryKey: ["notifications"] });
           qc.invalidateQueries({ queryKey: ["finance"] });
           qc.invalidateQueries({ queryKey: ["payments"] });
-          const rec = payload.new;
-          if (!rec) return;
-          if (rec.id) seenNotificationIdsRef.current.add(rec.id);
-          const isPaymentEvent =
-            rec.entity === "payment" ||
-            /venda|pedido|pagamento|pix|stripe/i.test(`${rec.title ?? ""} ${rec.body ?? ""}`);
-          if (isPaymentEvent) {
-            const type = rec.type === "success" ? "approved" : "generated";
-            const alerted = triggerSaleNotification({
-              id: rec.entity_id || rec.id,
-              type,
-              amountFormatted: rec.title || "Novo pagamento",
-              productName: rec.body || undefined,
-            });
-            if (alerted) {
-              if (type === "approved") {
-                toast.success(rec.body || rec.title, { duration: 6000 });
-              } else {
-                toast.info(rec.body || rec.title, { duration: 5000 });
-              }
-            }
-          }
         },
       )
       .subscribe();

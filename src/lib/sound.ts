@@ -226,6 +226,17 @@ export async function subscribeDeviceToWebPush(
   }
 }
 
+export function claimSaleNotificationKey(key: string): boolean {
+  if (!key) return true;
+  if (notifiedIds.has(key)) return false;
+  notifiedIds.add(key);
+  if (notifiedIds.size > 200) {
+    const first = notifiedIds.values().next().value;
+    if (first) notifiedIds.delete(first);
+  }
+  return true;
+}
+
 /**
  * Dispara o alerta completo de venda com deduplicação:
  * - Som de caixa registradora
@@ -237,18 +248,16 @@ export function triggerSaleNotification(params: {
   type: "generated" | "approved";
   amountFormatted: string;
   productName?: string | undefined;
+  skipOsNotification?: boolean;
 }): boolean {
   if (params.id) {
     const dedupKey = `${params.id}:${params.type}`;
-    if (notifiedIds.has(dedupKey)) return false;
-    notifiedIds.add(dedupKey);
-    if (notifiedIds.size > 200) {
-      const first = notifiedIds.values().next().value;
-      if (first) notifiedIds.delete(first);
-    }
+    if (!claimSaleNotificationKey(dedupKey)) return false;
   }
 
   playCashRegisterSound().catch(() => undefined);
+
+  if (params.skipOsNotification) return true;
 
   const isRawTitle = /^(⏳|💸|🛒)/.test(params.amountFormatted.trim());
   const isApproved = params.type === "approved";

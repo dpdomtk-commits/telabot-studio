@@ -1,5 +1,5 @@
 // CASHBOT Service Worker — Notificações Push em Tempo Real (iOS WebKit & Android PWA)
-const CACHE_NAME = "cashbot-cache-v2";
+const CACHE_NAME = "cashbot-cache-v3";
 
 self.addEventListener("install", () => {
   self.skipWaiting();

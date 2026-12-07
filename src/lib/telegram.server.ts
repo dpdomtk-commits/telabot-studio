@@ -634,6 +634,31 @@ export async function notify(
   entity?: string,
   entityId?: string,
 ) {
+  const validEntityId = isUuid(entityId) ? entityId : null;
+
+  // Deduplicação no servidor: nunca gera 2 notificações do mesmo pedido/status
+  if (entity === "payment" && validEntityId) {
+    try {
+      const { data: existing } = await supabaseAdmin
+        .from("notifications")
+        .select("id")
+        .eq("user_id", userId)
+        .eq("entity", "payment")
+        .eq("entity_id", validEntityId)
+        .eq("type", type)
+        .limit(1)
+        .maybeSingle();
+      if (existing?.id) return;
+    } catch {
+      // prossegue se a consulta falhar
+    }
+  }
+
+  const pushKind = type === "success" ? "approved" : "generated";
+  const deterministicTag = validEntityId
+    ? `cashbot-${pushKind}-${validEntityId}`
+    : `cashbot-${pushKind}-${entity || "event"}`;
+
   await Promise.allSettled([
     supabaseAdmin.from("notifications").insert({
       user_id: userId,
@@ -641,13 +666,13 @@ export async function notify(
       title,
       body: body ?? null,
       entity: entity ?? null,
-      entity_id: isUuid(entityId) ? entityId : null,
+      entity_id: validEntityId,
     }),
     import("@/lib/webpush.server").then(({ sendWebPushToUser }) =>
       sendWebPushToUser(userId, {
         title,
         body: body ?? title,
-        tag: `${entityId || "sale"}-${Date.now()}`,
+        tag: deterministicTag,
         url: entity === "payment" ? "/app/payments" : "/app",
       }),
     ),
