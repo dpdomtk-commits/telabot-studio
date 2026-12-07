@@ -1,0 +1,50 @@
+name: CASH BOT Downsells & Upsells Cron
+
+on:
+  schedule:
+    # GitHub Actions minimum interval is 5 minutes; inside each run we ping ~every 55s (5 ticks)
+    # so Downsells and delayed Upsells fire with ~1-minute precision 24/7.
+    - cron: '*/5 * * * *'
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: cashbot-downsells-cron
+  cancel-in-progress: false
+
+jobs:
+  dispatch-downsells:
+    name: Process Downsells & Upsells Queue
+    runs-on: ubuntu-latest
+    timeout-minutes: 6
+    steps:
+      - name: Trigger CASH BOT downsells cron endpoint
+        env:
+          CRON_URL: https://www.botcashx.online/api/public/cron/downsells
+          EVENT_NAME: ${{ github.event_name }}
+        run: |
+          set -euo pipefail
+
+          if [ "$EVENT_NAME" = "workflow_dispatch" ]; then
+            TICKS=1
+          else
+            TICKS=5
+          fi
+
+          for i in $(seq 1 "$TICKS"); do
+            echo "[Tick $i/$TICKS] $(date -u '+%Y-%m-%dT%H:%M:%SZ') POST $CRON_URL"
+            HTTP_RESPONSE=$(curl -sS -m 25 -w "\n%{http_code}" -X POST "$CRON_URL" -H "Accept: application/json")
+            HTTP_CODE=$(printf '%s\n' "$HTTP_RESPONSE" | tail -n1)
+            HTTP_BODY=$(printf '%s\n' "$HTTP_RESPONSE" | sed '$d')
+            echo "HTTP $HTTP_CODE -> $HTTP_BODY"
+
+            if [ "$HTTP_CODE" -lt 200 ] || [ "$HTTP_CODE" -ge 300 ]; then
+              echo "Cron endpoint returned error status $HTTP_CODE"
+              exit 1
+            fi
+
+            if [ "$i" -lt "$TICKS" ]; then
+              sleep 55
+            fi
+          done
