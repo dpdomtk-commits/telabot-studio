@@ -78,7 +78,7 @@ const features = [
   {
     icon: ShieldCheck,
     title: "Menor Taxa em PIX & Internacional",
-    desc: "Sem mensalidades fixas! PIX instantâneo e pagamentos internacionais com apenas 9,9% na venda e 10% para antecipar o saque em 7 dias (metade da concorrência).",
+    desc: "Sem mensalidades fixas! PIX instantâneo e pagamentos internacionais com apenas 9,9% na venda e 10% para antecipar o saque em 7 dias.",
   },
   {
     icon: Layers,
@@ -87,8 +87,8 @@ const features = [
   },
   {
     icon: Lock,
-    title: "Gestão Completa & Repasse Sob Demanda",
-    desc: "Infraestrutura oficial de PIX e pagamentos internacionais (USD, EUR e GBP) pronta para vender sem configurar nada — acompanhe seu saldo em tempo real e solicite saque sob demanda.",
+    title: "Gestão Completa & Saques Rápidos",
+    desc: "Infraestrutura oficial de PIX e pagamentos internacionais (USD, EUR e GBP) pronta para vender sem configurar nada — acompanhe seu saldo em tempo real e solicite saques quando quiser.",
   },
 ];
 
@@ -282,7 +282,7 @@ export function CASHBOTLanding() {
               </div>
 
               <p className="text-xs text-blue-100 font-medium">
-                <strong className="text-white underline decoration-[#38BDF8] decoration-2">PIX e pagamentos internacionais com a menor taxa do mercado</strong>: apenas 9,9% na venda e 10% para antecipar o saque em 7 dias (metade da concorrência).
+                <strong className="text-white underline decoration-[#38BDF8] decoration-2">PIX e pagamentos internacionais com a menor taxa do mercado</strong>: apenas 9,9% na venda e 10% para antecipar o saque em 7 dias.
               </p>
             </div>
           </div>

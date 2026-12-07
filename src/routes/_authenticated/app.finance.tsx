@@ -191,7 +191,7 @@ function FinancePage() {
               </Badge>
             </div>
             <p className="text-xs text-zinc-400">
-              A menor taxa do mercado: 9,9% na venda aprovada (PIX e Internacional) e apenas 10% para antecipar o saque em 7 dias (metade da concorrência). Saldo visual creditado na hora com repasse sob demanda.
+              9,9% na venda aprovada (PIX e Internacional) e 10% para antecipar o saque em 7 dias.
             </p>
           </div>
         </div>
@@ -756,11 +756,11 @@ function WithdrawalForm({
 
   return (
     <div className="panel p-5">
-      <p className="text-sm font-medium">Solicitar saque sob demanda</p>
+      <p className="text-sm font-medium">Solicitar saque</p>
       <div className="mt-2 rounded-xl border border-cyan-500/25 bg-cyan-500/5 px-3.5 py-2.5 text-xs text-zinc-200 flex flex-wrap items-center justify-between gap-2">
         <span>
           <strong className="text-cyan-300">Taxas CASH BOT:</strong> 9,9% na venda aprovada (PIX e Internacional) ·{" "}
-          <strong className="text-amber-300">Antecipação para 7 dias: 10%</strong> (metade da concorrência) · Saque padrão: 0% extra.
+          <strong className="text-amber-300">Antecipação para 7 dias: 10%</strong> · Saque padrão: 0% extra.
         </span>
         <span className="text-[11px] text-zinc-400">
           Disponível: {formatBRL(available)} · Mínimo: {formatBRL(minCents)}

@@ -79,7 +79,7 @@ export const requestWithdrawal = createServerFn({ method: "POST" })
       context.userId,
       "info",
       "Saque solicitado",
-      `Sua solicitação (${modeLabel}) está em análise para repasse sob demanda.`,
+      `Sua solicitação (${modeLabel}) foi registrada e está em processamento.`,
       "withdrawal",
     );
     return { ok: true, message: `Saque solicitado (${modeLabel})` };
