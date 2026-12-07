@@ -11,7 +11,7 @@ import { normalizeAdvancedConfig, type SequenceStep } from "@/lib/flow-advanced"
 
 export type DownsellItem = {
   id: string;
-  trigger_type: "start" | "pix";
+  trigger_type: "start" | "pix" | "upsell";
   chat_id: number;
   bot_id: string;
   user_id: string;
@@ -27,6 +27,79 @@ export type DownsellItem = {
   attempts?: number;
   error?: string;
 };
+
+/** Calcula o preço final de um plano de fluxo aplicando o desconto da sequência. */
+function applySequenceDiscount(origPrice: number, seq: SequenceStep): number {
+  const val = Number(seq.discountValue || 0);
+  if (seq.discountType === "percent" && val > 0) {
+    return Math.max(1, Number((origPrice * (1 - val / 100)).toFixed(2)));
+  }
+  if (seq.discountType === "fixed" && val > 0) {
+    return Math.max(1, Number((origPrice - val).toFixed(2)));
+  }
+  return origPrice;
+}
+
+/**
+ * Agenda um Upsell com delay (> 0) para ser enviado após o pagamento aprovado.
+ */
+export async function scheduleDelayedUpsell(params: {
+  userId: string;
+  botId: string;
+  leadId: string;
+  chatId: number;
+  flowId: string;
+  orderId: string;
+  sequence: SequenceStep;
+}): Promise<boolean> {
+  try {
+    const delayMs = computeDelayMs(params.sequence);
+    const now = Date.now();
+    const scheduledFor = new Date(now + delayMs).toISOString();
+    const entityId = `upsell:${params.botId}:${params.leadId}:${params.sequence.id}:${params.orderId}`;
+
+    const { data: existing } = await supabaseAdmin
+      .from("activity_logs")
+      .select("id")
+      .eq("entity", "scheduled_upsell")
+      .eq("entity_id", entityId)
+      .eq("action", "pending")
+      .limit(1)
+      .maybeSingle();
+
+    if (existing) return false;
+
+    const payload: DownsellItem = {
+      id: `up-${now}-${Math.random().toString(36).slice(2, 7)}`,
+      trigger_type: "upsell",
+      order_id: params.orderId,
+      chat_id: params.chatId,
+      bot_id: params.botId,
+      user_id: params.userId,
+      lead_id: params.leadId,
+      flow_id: params.flowId,
+      sequence_id: params.sequence.id,
+      sequence_title: params.sequence.title || "Upsell Pós-Compra",
+      scheduled_for: scheduledFor,
+      status: "pending",
+      sequence: params.sequence,
+      created_at: new Date(now).toISOString(),
+    };
+
+    await supabaseAdmin.from("activity_logs").insert({
+      user_id: params.userId,
+      entity: "scheduled_upsell",
+      entity_id: entityId,
+      action: "pending",
+      metadata: payload as unknown as Record<string, unknown>,
+    });
+
+    return true;
+  } catch (err) {
+    console.error("[upsell-schedule-error]", err);
+    return false;
+  }
+}
 
 /**
  * Calcula o atraso em milissegundos para uma sequência de downsell.
@@ -316,15 +389,15 @@ export async function processScheduledDownsells(): Promise<{
     await supabaseAdmin
       .from("activity_logs")
       .update({ action: "pending" })
-      .eq("entity", "scheduled_downsell")
+      .in("entity", ["scheduled_downsell", "scheduled_upsell"])
       .eq("action", "processing")
       .lt("created_at", tenMinAgo);
 
-    // Busca até 50 itens pendentes
+    // Busca até 50 itens pendentes (Downsells e Upsells agendados)
     const { data: pendingRows, error } = await supabaseAdmin
       .from("activity_logs")
-      .select("id,user_id,metadata")
-      .eq("entity", "scheduled_downsell")
+      .select("id,user_id,entity,metadata")
+      .in("entity", ["scheduled_downsell", "scheduled_upsell"])
       .eq("action", "pending")
       .order("created_at", { ascending: true })
       .limit(50);
@@ -364,32 +437,36 @@ export async function processScheduledDownsells(): Promise<{
       result.processed++;
 
       try {
-        // 1. Verificação crucial: se o lead já pagou, cancela imediatamente
-        const { data: paid } = await supabaseAdmin
-          .from("payments")
-          .select("id")
-          .eq("lead_id", item.lead_id)
-          .eq("status", "approved")
-          .limit(1)
-          .maybeSingle();
+        const isUpsell = row.entity === "scheduled_upsell" || item.trigger_type === "upsell";
 
-        if (paid) {
-          await supabaseAdmin
-            .from("activity_logs")
-            .update({
-              action: "cancelled",
-              metadata: {
-                ...item,
-                status: "cancelled",
-                cancelled_at: now.toISOString(),
-                cancellation_reason: "lead_already_paid",
-              },
-            })
-            .eq("id", row.id);
+        // 1. Para Downsells: se o lead já pagou, cancela imediatamente (Upsells NÃO cancelam!)
+        if (!isUpsell) {
+          const { data: paid } = await supabaseAdmin
+            .from("payments")
+            .select("id")
+            .eq("lead_id", item.lead_id)
+            .eq("status", "approved")
+            .limit(1)
+            .maybeSingle();
 
-          result.cancelled++;
-          console.log(`[downsell] Cancelado downsell ${item.id} - lead ${item.lead_id} já realizou pagamento.`);
-          continue;
+          if (paid) {
+            await supabaseAdmin
+              .from("activity_logs")
+              .update({
+                action: "cancelled",
+                metadata: {
+                  ...item,
+                  status: "cancelled",
+                  cancelled_at: now.toISOString(),
+                  cancellation_reason: "lead_already_paid",
+                },
+              })
+              .eq("id", row.id);
+
+            result.cancelled++;
+            console.log(`[downsell] Cancelado downsell ${item.id} - lead ${item.lead_id} já realizou pagamento.`);
+            continue;
+          }
         }
 
         // 2. Busca o bot e token
@@ -414,53 +491,102 @@ export async function processScheduledDownsells(): Promise<{
           continue;
         }
 
-        // 4. Monta a copy e botões da oferta de Downsell
-        const copyText = seq.message?.trim() || "Aproveite esta condição especial exclusiva para você hoje!";
+        // 4. Monta a copy e botões da oferta (usa planos da sequência ou fallback dos planos do fluxo com desconto)
+        const copyText =
+          seq.message?.trim() ||
+          (isUpsell
+            ? "🔥 Oferta VIP exclusiva pós-compra liberada para você:"
+            : "Aproveite esta condição especial exclusiva para você hoje!");
 
-        const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
-
-        if (seq.plans && seq.plans.length > 0) {
-          for (const plan of seq.plans) {
-            const price = plan.discountPrice || plan.originalPrice || 0;
-            const priceFormatted =
-              lang === "en"
-                ? `$ ${price.toFixed(2)}`
-                : `R$ ${price.toFixed(2).replace(".", ",")}`;
-            const btnLabel = `🔥 ${plan.name} por ${priceFormatted}`;
-            inline_keyboard.push([
-              {
-                text: btnLabel,
-                callback_data: `downsell_pay:${seq.id}:${plan.id}`,
-              },
-            ]);
+        let offerPlans = Array.isArray(seq.plans) && seq.plans.length > 0 ? seq.plans : [];
+        if (offerPlans.length === 0 && item.flow_id) {
+          const { data: dbFlow } = await supabaseAdmin
+            .from("flows")
+            .select("simple_config")
+            .eq("id", item.flow_id)
+            .maybeSingle();
+          if (dbFlow?.simple_config) {
+            const flowCfg = normalizeAdvancedConfig(dbFlow.simple_config as any);
+            offerPlans = (flowCfg.plans?.items ?? []).map((fp) => {
+              const orig = Number(fp.price) || 0;
+              return {
+                id: fp.id,
+                name: fp.name,
+                duration: fp.duration || "Vitalício",
+                originalPrice: orig,
+                discountPrice: applySequenceDiscount(orig, seq),
+              };
+            });
           }
         }
 
-        // 5. Envia com mídia (se houver) ou mensagem de texto nativa
-        const hasMedia = seq.media && seq.media.length > 0 && (seq.media[0].fileId || seq.media[0].url);
+        const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
+        const cbPrefix = isUpsell ? "upsell_pay" : "downsell_pay";
 
-        let sendResult = { ok: false };
-        if (hasMedia) {
-          const m = seq.media[0];
-          const mediaRef = m.fileId || m.url || "";
-          if (m.kind === "video") {
-            sendResult = await sendVideo(bot.token, item.chat_id, mediaRef, {
-              caption: copyText,
-              reply_markup: inline_keyboard.length ? { inline_keyboard } : undefined,
-            });
+        for (const plan of offerPlans) {
+          const price = Number(plan.discountPrice || plan.originalPrice || 0);
+          const priceFormatted =
+            lang === "en"
+              ? `$ ${price.toFixed(2)}`
+              : `R$ ${price.toFixed(2).replace(".", ",")}`;
+          const btnLabel = `🔥 ${plan.name} por ${priceFormatted}`;
+          inline_keyboard.push([
+            {
+              text: btnLabel,
+              callback_data: `${cbPrefix}:${seq.id}:${plan.id}`,
+            },
+          ]);
+        }
+
+        if (isUpsell && seq.showRefuseButton) {
+          inline_keyboard.push([
+            {
+              text: seq.refuseButtonText?.trim() || "Não quero, obrigado",
+              callback_data: "decline_upsell",
+            },
+          ]);
+        }
+
+        const markup = inline_keyboard.length ? { inline_keyboard } : undefined;
+
+        // 5. Envia com mídia (se houver) — argumentos POSICIONAIS corretos (caption, replyMarkup)
+        const mediaItem = Array.isArray(seq.media)
+          ? seq.media.find((m) => Boolean(m?.fileId || m?.url))
+          : undefined;
+
+        let sendResult: { ok: boolean; error?: string } = { ok: false };
+        if (mediaItem) {
+          const mediaRef =
+            (mediaItem.fileId && !mediaItem.fileId.startsWith("local_") ? mediaItem.fileId : "") ||
+            mediaItem.url ||
+            "";
+          const canCaption = copyText.length <= 1024;
+          if (mediaRef) {
+            sendResult =
+              mediaItem.kind === "video"
+                ? await sendVideo(
+                    bot.token,
+                    item.chat_id,
+                    mediaRef,
+                    canCaption ? copyText : undefined,
+                    canCaption ? markup : undefined,
+                  )
+                : await sendPhoto(
+                    bot.token,
+                    item.chat_id,
+                    mediaRef,
+                    canCaption ? copyText : undefined,
+                    canCaption ? markup : undefined,
+                  );
+
+            if (!sendResult.ok || !canCaption) {
+              sendResult = await sendMessage(bot.token, item.chat_id, copyText, markup);
+            }
           } else {
-            sendResult = await sendPhoto(bot.token, item.chat_id, mediaRef, {
-              caption: copyText,
-              reply_markup: inline_keyboard.length ? { inline_keyboard } : undefined,
-            });
+            sendResult = await sendMessage(bot.token, item.chat_id, copyText, markup);
           }
         } else {
-          sendResult = await sendMessage(
-            bot.token,
-            item.chat_id,
-            copyText,
-            inline_keyboard.length ? { inline_keyboard } : undefined
-          );
+          sendResult = await sendMessage(bot.token, item.chat_id, copyText, markup);
         }
 
         if (sendResult.ok) {
@@ -575,14 +701,34 @@ export async function handleDownsellPurchase(params: {
     ];
 
     const seq = allSeqs.find((s) => s.id === params.seqId);
-    const plan = seq?.plans?.find((p) => p.id === params.planId) || seq?.plans?.[0] || {
-      id: params.planId,
-      name: "Oferta Especial Downsell",
-      discountPrice: 7.9,
-      duration: "Acesso Vitalício",
-    };
+    let plan = seq?.plans?.find((p) => p.id === params.planId) || seq?.plans?.[0];
 
-    const amountCents = Math.round(Number(plan.discountPrice || 7.9) * 100);
+    if (!plan) {
+      const flowPlan =
+        cfg.plans?.items?.find((p) => p.id === params.planId) || cfg.plans?.items?.[0];
+      if (flowPlan) {
+        const orig = Number(flowPlan.price) || 9.9;
+        plan = {
+          id: flowPlan.id,
+          name: flowPlan.name,
+          duration: flowPlan.duration || "Acesso Vitalício",
+          originalPrice: orig,
+          discountPrice: seq ? applySequenceDiscount(orig, seq) : orig,
+        };
+      } else {
+        plan = {
+          id: params.planId,
+          name: "Oferta Especial Downsell",
+          originalPrice: 9.9,
+          discountPrice: 7.9,
+          duration: "Acesso Vitalício",
+        };
+      }
+    }
+
+    const amountCents = Math.max(100, Math.round(Number(plan.discountPrice || plan.originalPrice || 7.9) * 100));
+    const customDelivery =
+      seq?.deliveryDestination?.trim() || cfg.downsell?.deliveryDestination?.trim() || "";
 
     const { createPixCharge } = await import("@/lib/finance.server");
     const charge = await createPixCharge({
@@ -592,7 +738,9 @@ export async function handleDownsellPurchase(params: {
       amountCents,
       description: `Downsell · ${plan.name} (${plan.duration || "Acesso Imediato"})`,
       productName: plan.name,
-      successMessage: "Pagamento confirmado! Seu acesso promocional foi liberado com sucesso!",
+      successMessage: customDelivery
+        ? `Pagamento confirmado! Acesse seu conteúdo aqui:\n\n${customDelivery}`
+        : "Pagamento confirmado! Seu acesso promocional foi liberado com sucesso!",
       expiresAt: new Date(Date.now() + 30 * 60000).toISOString(),
       idempotencyKey: `downsell:${params.seqId}:${plan.id}:${params.leadId}`,
       flowId: flow?.id || null,
@@ -625,6 +773,106 @@ export async function handleDownsellPurchase(params: {
       params.token,
       params.chatId,
       "Não foi possível gerar a cobrança da oferta no momento. Por favor tente novamente em alguns instantes."
+    );
+  }
+}
+
+/**
+ * Processa a compra de um plano pelo botão de Upsell no Telegram.
+ * Gera a cobrança PIX com entrega específica do Upsell (deliveryMessage + deliveryDestination).
+ */
+export async function handleUpsellPurchase(params: {
+  userId: string;
+  botId: string;
+  token: string;
+  leadId: string;
+  chatId: number;
+  seqId: string;
+  planId: string;
+}) {
+  try {
+    const flow = await resolveBotFlow(params.botId);
+    let simpleConfig = flow?.simple_config;
+    if (!simpleConfig && flow?.id) {
+      const { data: dbFlow } = await supabaseAdmin
+        .from("flows")
+        .select("simple_config")
+        .eq("id", flow.id)
+        .maybeSingle();
+      simpleConfig = dbFlow?.simple_config;
+    }
+
+    const cfg = normalizeAdvancedConfig(simpleConfig as any);
+    const seq = (cfg.upsell?.sequences ?? []).find((s) => s.id === params.seqId);
+    let plan = seq?.plans?.find((p) => p.id === params.planId) || seq?.plans?.[0];
+
+    if (!plan) {
+      const flowPlan =
+        cfg.plans?.items?.find((p) => p.id === params.planId) || cfg.plans?.items?.[0];
+      if (flowPlan) {
+        const orig = Number(flowPlan.price) || 19.9;
+        plan = {
+          id: flowPlan.id,
+          name: flowPlan.name,
+          duration: flowPlan.duration || "Acesso Vitalício",
+          originalPrice: orig,
+          discountPrice: seq ? applySequenceDiscount(orig, seq) : orig,
+        };
+      } else {
+        plan = {
+          id: params.planId,
+          name: "Oferta VIP Upsell",
+          originalPrice: 29.9,
+          discountPrice: 19.9,
+          duration: "Acesso Vitalício",
+        };
+      }
+    }
+
+    const amountCents = Math.max(100, Math.round(Number(plan.discountPrice || plan.originalPrice || 19.9) * 100));
+    const upsellDest =
+      seq?.deliveryDestination?.trim() || cfg.upsell?.deliveryDestination?.trim() || "";
+    const upsellMsgRaw =
+      seq?.deliveryMessage?.trim() ||
+      cfg.upsell?.deliveryMessage?.trim() ||
+      "Parabéns! Seu acesso VIP de Upsell foi liberado!";
+    const upsellDeliveryMsg = upsellMsgRaw.includes("{link}")
+      ? upsellMsgRaw.replace(/\{link\}/gi, upsellDest)
+      : upsellDest
+      ? `${upsellMsgRaw}\n\n${upsellDest}`
+      : upsellMsgRaw;
+
+    const { createPixCharge } = await import("@/lib/finance.server");
+    const charge = await createPixCharge({
+      userId: params.userId,
+      botId: params.botId,
+      leadId: params.leadId,
+      amountCents,
+      description: `Upsell · ${plan.name} (${plan.duration || "Acesso Imediato"})`,
+      productName: `Upsell: ${plan.name}`,
+      successMessage: upsellDeliveryMsg,
+      expiresAt: new Date(Date.now() + 30 * 60000).toISOString(),
+      idempotencyKey: `upsell:${params.seqId}:${plan.id}:${params.leadId}`,
+      flowId: flow?.id || null,
+    });
+
+    const priceFormatted = (amountCents / 100).toFixed(2).replace(".", ",");
+    await sendPixPaymentMessages({
+      token: params.token,
+      chatId: params.chatId,
+      chargeId: charge.id,
+      title: `UPSELL VIP: ${plan.name}`,
+      priceFormatted,
+      pixCode: charge.pix_code,
+      showBackToPlans: false,
+      footerText: "Assim que o PIX for confirmado, seu conteúdo extra de Upsell é liberado na hora!",
+    });
+  } catch (error) {
+    console.error("[upsell-purchase-error]", error);
+    await sendMessage(
+      params.token,
+      params.chatId,
+      "Não foi possível gerar o PIX do Upsell no momento. Tente novamente em instantes."
     );
   }
 }

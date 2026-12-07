@@ -74,7 +74,7 @@ function FinancePage() {
           .limit(200),
         supabase
           .from("payments")
-          .select("id,amount_cents,fee_cents,net_cents,status,description,product_name,pix_code,expires_at,created_at,paid_at")
+          .select("id,amount_cents,fee_cents,net_cents,currency,status,description,product_name,pix_code,expires_at,created_at,paid_at")
           .order("created_at", { ascending: false })
           .limit(400),
         supabase
@@ -506,6 +506,7 @@ type Charge = {
   amount_cents: number;
   fee_cents: number;
   net_cents: number;
+  currency?: string | null;
   status: string;
   description: string | null;
   product_name: string | null;
@@ -593,7 +594,11 @@ function ChargesTable({ charges }: { charges: Charge[] }) {
               visibleCharges.map((c) => (
                 <TableRow key={c.id}>
                   <TableCell className="font-medium">{c.product_name ?? c.description ?? "—"}</TableCell>
-                  <TableCell>{formatBRL(c.amount_cents)}</TableCell>
+                  <TableCell>
+                    {c.status !== "approved" && c.currency && c.currency.toUpperCase() !== "BRL"
+                      ? `${c.currency.toUpperCase() === "EUR" ? "€" : c.currency.toUpperCase() === "GBP" ? "£" : "$"} ${(c.amount_cents / 100).toFixed(2)} ${c.currency.toUpperCase()}`
+                      : formatBRL(c.amount_cents)}
+                  </TableCell>
                   <TableCell>{formatBRL(c.fee_cents ?? 0)}</TableCell>
                   <TableCell>{formatBRL(c.net_cents ?? 0)}</TableCell>
                   <TableCell>

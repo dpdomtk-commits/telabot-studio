@@ -58,7 +58,7 @@ export function Dashboard() {
       const [payments, leads, allLogs, bots] = await Promise.all([
         supabase
           .from("payments")
-          .select("id,bot_id,lead_id,amount_cents,net_cents,status,created_at,product_name,description,leads(name,telegram_username)")
+          .select("id,bot_id,lead_id,amount_cents,net_cents,currency,status,created_at,product_name,description,leads(name,telegram_username)")
           .order("created_at", { ascending: false })
           .limit(500),
         supabase
@@ -520,12 +520,33 @@ export function Dashboard() {
                     "Lead";
 
                   const isPaid = p.status === "approved";
+                  const curr = String((p as any).currency || "BRL").toUpperCase();
+                  const origAmt = (p.amount_cents ?? 0) / 100;
+                  const origStr =
+                    curr === "BRL"
+                      ? `R$ ${origAmt.toFixed(2).replace(".", ",")}`
+                      : curr === "EUR"
+                      ? `€ ${origAmt.toFixed(2).replace(".", ",")} EUR`
+                      : curr === "GBP"
+                      ? `£ ${origAmt.toFixed(2)} GBP`
+                      : `$ ${origAmt.toFixed(2)} ${curr}`;
+                  const netCents =
+                    Number(p.net_cents || 0) > 0
+                      ? Number(p.net_cents)
+                      : Math.max(0, (p.amount_cents ?? 0) - Math.floor(((p.amount_cents ?? 0) * 9.9) / 100));
+                  const netBrlStr = `R$ ${(netCents / 100).toFixed(2).replace(".", ",")}`;
+                  const methodLabel = curr === "BRL" ? "PIX" : curr;
+
                   return {
                     id: `pay-${p.id}`,
                     type: isPaid ? "pago" : "gerado",
-                    title: isPaid ? `💸 PIX Pago por ${leadName}` : `⏳ PIX Gerado por ${leadName}`,
+                    title: isPaid
+                      ? `💸 Venda Aprovada (${methodLabel}) · ${leadName}`
+                      : `⏳ ${curr === "BRL" ? "PIX Gerado" : `Pedido Gerado (${curr})`} · ${leadName}`,
                     leadName,
-                    subtitle: `${p.product_name || p.description || "Plano"} · R$ ${(((p.amount_cents ?? 0) / 100).toFixed(2)).replace(".", ",")}`,
+                    subtitle: isPaid
+                      ? `${p.product_name || p.description || "Plano"} · Líq. ${netBrlStr} (-9,9%)`
+                      : `${p.product_name || p.description || "Plano"} · ${origStr}`,
                     date: p.created_at,
                   };
                 }),

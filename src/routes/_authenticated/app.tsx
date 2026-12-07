@@ -35,11 +35,18 @@ export function useIsAdmin() {
 
 function formatPaymentAmount(currRaw: unknown, amountCents: unknown): string {
   const curr = (typeof currRaw === "string" ? currRaw : "BRL").toUpperCase();
-  const symbol = curr === "EUR" ? "€" : curr === "GBP" ? "£" : curr === "USD" ? "$" : "R$";
   const amountValue = (Number(amountCents) || 0) / 100;
-  return curr === "BRL" || curr === "EUR"
-    ? `${symbol} ${amountValue.toFixed(2).replace(".", ",")}`
-    : `${symbol} ${amountValue.toFixed(2)}`;
+  if (curr === "BRL") return `R$ ${amountValue.toFixed(2).replace(".", ",")}`;
+  if (curr === "EUR") return `€ ${amountValue.toFixed(2).replace(".", ",")} EUR`;
+  if (curr === "GBP") return `£ ${amountValue.toFixed(2)} GBP`;
+  return `$ ${amountValue.toFixed(2)} ${curr}`;
+}
+
+function formatNetBrlFromPayment(rec: any): string {
+  const rawNet = Number(rec?.net_cents || 0);
+  const rawGross = Number(rec?.amount_cents || 0);
+  const netCents = rawNet > 0 ? rawNet : Math.max(0, rawGross - Math.floor((rawGross * 9.9) / 100));
+  return `R$ ${(netCents / 100).toFixed(2).replace(".", ",")}`;
 }
 
 function AppLayout() {
@@ -90,18 +97,21 @@ function AppLayout() {
 
     const emitPaymentAlert = (rec: any) => {
       if (!rec?.id) return;
-      const amountFormatted = formatPaymentAmount(rec.currency, rec.amount_cents);
+      const curr = (typeof rec.currency === "string" ? rec.currency : "BRL").toUpperCase();
+      const amountFormatted = formatPaymentAmount(curr, rec.amount_cents);
+      const netBrlFormatted = formatNetBrlFromPayment(rec);
       const prodName = rec.product_name || rec.description || "Plano";
 
       if (rec.status === "approved") {
+        const displayApproved = `${netBrlFormatted} líquidos (-9,9%) · ${curr === "BRL" ? "PIX" : curr}`;
         const alerted = triggerSaleNotification({
           id: rec.id,
           type: "approved",
-          amountFormatted,
+          amountFormatted: displayApproved,
           productName: prodName,
         });
         if (alerted) {
-          toast.success(`💸 Venda Aprovada! ${amountFormatted} (${prodName})`, { duration: 6000 });
+          toast.success(`💸 Venda Aprovada (${curr === "BRL" ? "PIX" : curr})! ${netBrlFormatted} líquidos (-9,9%) · ${prodName}`, { duration: 6000 });
           qc.invalidateQueries({ queryKey: ["notifications"] });
           qc.invalidateQueries({ queryKey: ["finance"] });
           qc.invalidateQueries({ queryKey: ["payments"] });
@@ -118,7 +128,7 @@ function AppLayout() {
           productName: prodName,
         });
         if (alerted) {
-          toast.info(`⏳ Venda Gerada! ${amountFormatted} aguardando pagamento`, { duration: 5000 });
+          toast.info(`⏳ Venda Gerada (${curr})! ${amountFormatted} aguardando pagamento`, { duration: 5000 });
           qc.invalidateQueries({ queryKey: ["notifications"] });
           qc.invalidateQueries({ queryKey: ["finance"] });
           qc.invalidateQueries({ queryKey: ["payments"] });
@@ -132,7 +142,7 @@ function AppLayout() {
         const [{ data: rows }, { data: notifRows }] = await Promise.all([
           supabase
             .from("payments")
-            .select("id,status,amount_cents,currency,product_name,description,created_at")
+            .select("id,status,amount_cents,net_cents,currency,product_name,description,created_at")
             .order("created_at", { ascending: false })
             .limit(15),
           supabase
@@ -296,8 +306,16 @@ function AppLayout() {
       )
       .subscribe();
 
+    // Heartbeat de 60s para disparar fila de Downsells e Upsells agendados com pontualidade
+    const triggerQueue = () => {
+      void fetch("/api/public/cron/downsells", { method: "POST" }).catch(() => undefined);
+    };
+    triggerQueue();
+    const downsellTimerId = window.setInterval(triggerQueue, 60_000);
+
     return () => {
       window.clearInterval(intervalId);
+      window.clearInterval(downsellTimerId);
       document.removeEventListener("visibilitychange", handleVisibilityOrFocus);
       window.removeEventListener("focus", handleVisibilityOrFocus);
       if (typeof navigator !== "undefined" && "serviceWorker" in navigator) {

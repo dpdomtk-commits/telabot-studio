@@ -32,6 +32,8 @@ type PaymentStatus = "pending" | "approved" | "failed" | "refunded";
 type Payment = {
   id: string;
   amount_cents: number;
+  net_cents: number | null;
+  currency: string | null;
   method: string;
   status: PaymentStatus;
   description: string | null;
@@ -39,6 +41,15 @@ type Payment = {
   paid_at: string | null;
   leads: { name: string | null; telegram_username: string | null } | null;
 };
+
+function formatCurrencyValue(cents: number, currencyRaw?: string | null): string {
+  const curr = (currencyRaw || "BRL").toUpperCase();
+  const v = (cents || 0) / 100;
+  if (curr === "BRL") return `R$ ${v.toFixed(2).replace(".", ",")}`;
+  if (curr === "EUR") return `€ ${v.toFixed(2).replace(".", ",")} EUR`;
+  if (curr === "GBP") return `£ ${v.toFixed(2)} GBP`;
+  return `$ ${v.toFixed(2)} ${curr}`;
+}
 
 const badgeVariant: Record<PaymentStatus, "default" | "secondary" | "destructive" | "outline"> = {
   approved: "default",
@@ -56,7 +67,7 @@ function PaymentsPage() {
     queryFn: async () => {
       let q = supabase
         .from("payments")
-        .select("id,amount_cents,method,status,description,created_at,paid_at,leads(name,telegram_username)")
+        .select("id,amount_cents,net_cents,currency,method,status,description,created_at,paid_at,leads(name,telegram_username)")
         .order("created_at", { ascending: false })
         .limit(200);
       if (status !== "all") q = q.eq("status", status as PaymentStatus);
@@ -170,8 +181,27 @@ function PaymentsPage() {
                       (p.leads?.telegram_username ? `@${p.leads.telegram_username}` : "—")}
                   </TableCell>
                   <TableCell className="text-muted-foreground">{p.description ?? "—"}</TableCell>
-                  <TableCell className="uppercase">{p.method}</TableCell>
-                  <TableCell>{formatBRL(p.amount_cents)}</TableCell>
+                  <TableCell className="uppercase">
+                    {p.method} {p.currency && p.currency !== "BRL" ? `(${p.currency})` : ""}
+                  </TableCell>
+                  <TableCell>
+                    {p.status === "approved" ? (
+                      <div className="leading-tight">
+                        <span className="font-semibold text-emerald-400">
+                          {formatBRL(
+                            p.net_cents && p.net_cents > 0
+                              ? p.net_cents
+                              : Math.max(0, p.amount_cents - Math.floor((p.amount_cents * 9.9) / 100)),
+                          )}
+                        </span>
+                        <span className="block text-[10px] text-zinc-400">
+                          Líq. (-9,9%) · Bruto {formatBRL(p.amount_cents)}
+                        </span>
+                      </div>
+                    ) : (
+                      formatCurrencyValue(p.amount_cents, p.currency)
+                    )}
+                  </TableCell>
                   <TableCell>
                     <Badge
                       variant="outline"

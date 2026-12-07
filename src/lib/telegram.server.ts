@@ -1426,7 +1426,135 @@ export async function handleSettingsMenu(params: {
 }
 
 /**
- * Preparação para Stripe: registra o plano e a moeda escolhida pelo cliente internacional.
+ * Exibe a oferta de Order Bump (com mídia opcional) ANTES da geração do PIX / Checkout Internacional.
+ * Retorna true se o Order Bump foi enviado (e o pagamento deve aguardar Aceitar/Recusar),
+ * ou false se o Order Bump estiver desativado (segue direto para cobrança).
+ */
+export async function maybeSendOrderBumpBeforeCharge(params: {
+  userId: string;
+  botId: string;
+  token: string;
+  leadId: string;
+  chatId: number;
+  planId: string;
+  currency: "BRL" | "USD" | "EUR" | "GBP";
+}): Promise<boolean> {
+  const { cfg } = await getCachedBotConfig(params.botId, params.userId);
+  const ob = cfg.orderBump;
+  if (!ob?.initialFlowEnabled || !(Number(ob?.price) > 0)) {
+    return false;
+  }
+
+  const plan =
+    cfg.plans?.items?.find((p: any) => p.id === params.planId) || cfg.plans?.items?.[0];
+  const isIntl = params.currency !== "BRL";
+  const bumpBrlPrice = Number(ob.price) || 0;
+
+  let bumpPriceLabel = `R$ ${bumpBrlPrice.toFixed(2).replace(".", ",")}`;
+  let combinedPriceLabel = "";
+
+  if (isIntl) {
+    const { formatCurrencyPrice } = await import("@/lib/flow-advanced");
+    const bumpConv = formatCurrencyPrice(bumpBrlPrice, params.currency);
+    bumpPriceLabel = bumpConv.formatted;
+    if (plan) {
+      const customPlanPrice =
+        params.currency === "USD"
+          ? plan.priceUsd
+          : params.currency === "EUR"
+          ? plan.priceEur
+          : params.currency === "GBP"
+          ? plan.priceGbp
+          : undefined;
+      const planConv = formatCurrencyPrice(Number(plan.price) || 0, params.currency, customPlanPrice);
+      const total = planConv.amount + bumpConv.amount;
+      const sym = params.currency === "EUR" ? "€" : params.currency === "GBP" ? "£" : "$";
+      combinedPriceLabel = `${sym} ${total.toFixed(2)} ${params.currency}`;
+    }
+  } else if (plan) {
+    const total = (Number(plan.price) || 0) + bumpBrlPrice;
+    combinedPriceLabel = `R$ ${total.toFixed(2).replace(".", ",")}`;
+  }
+
+  const productTitle = (ob.productName || "Oferta Especial").trim();
+  const cta = ob.ctaMessage?.trim();
+  const desc = ob.description?.trim();
+
+  const textParts: string[] = [];
+  if (cta) {
+    textParts.push(cta);
+  } else {
+    textParts.push(
+      isIntl
+        ? `🎁 <b>SPECIAL OFFER: ${productTitle}</b>`
+        : `🎁 <b>OFERTA ADICIONAL: ${productTitle}</b>`,
+    );
+  }
+  if (desc && desc !== cta) {
+    textParts.push("", desc);
+  }
+  textParts.push(
+    "",
+    isIntl
+      ? `💰 Add for only <b>+${bumpPriceLabel}</b>${combinedPriceLabel ? ` (Total: <b>${combinedPriceLabel}</b>)` : ""}`
+      : `💰 Adicione por apenas <b>+${bumpPriceLabel}</b>${combinedPriceLabel ? ` (Total com seu plano: <b>${combinedPriceLabel}</b>)` : ""}`,
+  );
+  const bumpText = textParts.join("\n");
+
+  const acceptLabel =
+    ob.acceptButtonText?.trim() ||
+    (isIntl ? `✅ Yes, add (+${bumpPriceLabel})` : `✅ Sim, adicionar (+${bumpPriceLabel})`);
+  const refuseLabel =
+    ob.refuseButtonText?.trim() ||
+    (isIntl ? "❌ No, continue with plan only" : "❌ Não, continuar só com o plano");
+
+  const acceptCb = isIntl
+    ? `ob_intl_accept:${params.planId}:${params.currency}`
+    : `ob_accept:${params.planId}`;
+  const refuseCb = isIntl
+    ? `ob_intl_decline:${params.planId}:${params.currency}`
+    : `ob_decline:${params.planId}`;
+
+  const markup = {
+    inline_keyboard: [
+      [{ text: acceptLabel, callback_data: acceptCb }],
+      [{ text: refuseLabel, callback_data: refuseCb }],
+    ],
+  };
+
+  const mediaList = (Array.isArray(ob.media) ? ob.media : []).filter((m: any) => Boolean(m?.fileId || m?.url));
+  if (mediaList.length > 0) {
+    const first = mediaList[0];
+    const target = resolveMediaTarget(first);
+    if (target) {
+      const isVideo = first.kind === "video" || first.type === "video";
+      const canCaption = bumpText.length <= 1024;
+      const sent = isVideo
+        ? await sendVideo(
+            params.token,
+            params.chatId,
+            target,
+            canCaption ? bumpText : undefined,
+            canCaption ? markup : undefined,
+          ).catch(() => ({ ok: false }))
+        : await sendPhoto(
+            params.token,
+            params.chatId,
+            target,
+            canCaption ? bumpText : undefined,
+            canCaption ? markup : undefined,
+          ).catch(() => ({ ok: false }));
+
+      if (sent?.ok && canCaption) return true;
+    }
+  }
+
+  await sendMessage(params.token, params.chatId, bumpText, markup);
+  return true;
+}
+
+/**
+ * Preparação para Checkout Internacional: registra o plano e a moeda escolhida pelo cliente internacional.
  */
 export async function handleInternationalPlanPurchase(params: {
   userId: string;
@@ -1436,6 +1564,7 @@ export async function handleInternationalPlanPurchase(params: {
   chatId: number;
   planId: string;
   currency: "USD" | "EUR" | "GBP";
+  includeOrderBump?: boolean;
 }) {
   // Mostra digitando imediatamente pro lead
   sendChatAction(params.token, params.chatId, "typing").catch(() => undefined);
@@ -1473,7 +1602,23 @@ export async function handleInternationalPlanPurchase(params: {
       ? plan.priceGbp
       : undefined;
 
-  const conv = formatCurrencyPrice(plan.price, params.currency, customPrice);
+  const baseConv = formatCurrencyPrice(plan.price, params.currency, customPrice);
+  const hasBump =
+    Boolean(params.includeOrderBump) &&
+    Boolean(cfg.orderBump?.initialFlowEnabled) &&
+    Number(cfg.orderBump?.price) > 0;
+  const bumpConv = hasBump
+    ? formatCurrencyPrice(Number(cfg.orderBump.price) || 0, params.currency)
+    : null;
+  const totalAmount = bumpConv ? Number((baseConv.amount + bumpConv.amount).toFixed(2)) : baseConv.amount;
+  const currSymbol = params.currency === "EUR" ? "€" : params.currency === "GBP" ? "£" : "$";
+  const conv = {
+    amount: totalAmount,
+    formatted: `${currSymbol} ${totalAmount.toFixed(2)} ${params.currency}`,
+  };
+  const finalProductName = hasBump
+    ? `${plan.name} + ${(cfg.orderBump.productName || "Bônus").trim()}`
+    : plan.name;
   const amountCents = Math.round(conv.amount * 100);
 
   // Busca o nome do lead para salvar explicitamente no log de atividades e notificações
@@ -1515,8 +1660,8 @@ export async function handleInternationalPlanPurchase(params: {
         method: "card",
         provider: activeProvider,
         status: "pending",
-        product_name: plan.name,
-        description: `Plano Internacional ${plan.name} (${conv.formatted})`,
+        product_name: finalProductName,
+        description: `${finalProductName} · ${conv.formatted}${hasBump ? " [+OrderBump]" : ""}`,
         flow_id: flow?.id || null,
       })
       .select("id")
@@ -1532,45 +1677,43 @@ export async function handleInternationalPlanPurchase(params: {
     console.warn("[intl-payment-insert-catch]", err);
   }
 
-  // Log de atividades imediato no feed do painel
-  await logActivity(
-    params.userId,
-    "pagamento",
-    `Pedido Internacional (${params.currency}) gerado por ${leadName} - ${plan.name} (${conv.formatted})`,
-    orderId,
-    {
-      lead_name: leadName,
-      lead_id: params.leadId,
-      plan_name: plan.name,
-      amount_cents: amountCents,
-      currency: params.currency,
-      provider: activeProvider,
-    }
-  );
+  // Log de atividades imediato no feed do painel + Notificação com valor e moeda exatos + agendamento de downsell
+  await Promise.allSettled([
+    logActivity(
+      params.userId,
+      "pagamento",
+      `Pedido Internacional (${params.currency}) gerado por ${leadName} · ${finalProductName} (${conv.formatted})`,
+      orderId,
+      {
+        lead_name: leadName,
+        lead_id: params.leadId,
+        plan_name: finalProductName,
+        amount_cents: amountCents,
+        currency: params.currency,
+        provider: activeProvider,
+      }
+    ),
+    notify(
+      params.userId,
+      "info",
+      `🛒 Pedido Gerado (${params.currency}) — ${leadName}`,
+      `Novo pedido de ${conv.formatted} gerado por ${leadName} (${finalProductName}).`,
+      "payment",
+      orderId
+    ),
+    import("@/lib/downsell.server").then(({ schedulePixDownsells }) =>
+      schedulePixDownsells({
+        userId: params.userId,
+        botId: params.botId,
+        leadId: params.leadId,
+        chatId: params.chatId,
+        orderId: orderId,
+        flowId: flow?.id,
+      }),
+    ),
+  ]);
 
-  // Notificação interna
-  await notify(
-    params.userId,
-    "info",
-    `🛒 Pedido Internacional Gerado (${params.currency})`,
-    `Pedido de ${conv.formatted} gerado por ${leadName} (${plan.name}).`,
-    "payment",
-    orderId
-  ).catch(() => undefined);
-
-  // Gatilho 2: Agenda o downsell automático de pedido internacional abandonado
-  import("@/lib/downsell.server").then(({ schedulePixDownsells }) => {
-    schedulePixDownsells({
-      userId: params.userId,
-      botId: params.botId,
-      leadId: params.leadId,
-      chatId: params.chatId,
-      orderId: orderId,
-      flowId: flow?.id,
-    });
-  }).catch((e) => console.warn("[downsell-intl-schedule-bg]", e));
-
-  const domain = process.env.DOMAIN || "https://telabot-studio.vercel.app";
+  const domain = process.env.DOMAIN || "https://www.botcashx.online";
   const botUsername = (cfg.bots?.username || "").replace("@", "");
   const checkoutParams = new URLSearchParams({
     plan_name: plan.name,
@@ -1802,6 +1945,7 @@ export async function handlePixPlanPurchase(params: {
   leadId: string;
   chatId: number;
   planId: string;
+  includeOrderBump?: boolean;
 }) {
   setLeadPreferences(params.userId, params.leadId, {
     selectedPlanId: params.planId,
@@ -1819,11 +1963,27 @@ export async function handlePixPlanPurchase(params: {
       duration: "Vitalício",
     };
 
-  const amountCents = Math.round(Number(plan.price || 0) * 100);
+  const hasBump =
+    Boolean(params.includeOrderBump) &&
+    Boolean(cfg.orderBump?.initialFlowEnabled) &&
+    Number(cfg.orderBump?.price) > 0;
+  const bumpPrice = hasBump ? Number(cfg.orderBump.price) || 0 : 0;
+  const bumpName = hasBump ? (cfg.orderBump.productName || "Bônus Especial").trim() : "";
+  const finalProductName = hasBump ? `${plan.name} + ${bumpName}` : plan.name;
+  const amountCents = Math.max(100, Math.round((Number(plan.price || 0) + bumpPrice) * 100));
 
   const { createPixCharge } = await import("@/lib/finance.server");
   let charge: { id: string; pix_code?: string | null };
   let usedFallback = false;
+
+  const baseDelivery =
+    (plan.deliveryType === "custom" && plan.deliveryCustomDestination?.trim()) ||
+    cfg.plans?.deliveryFallback ||
+    "Pagamento confirmado com sucesso! Liberando seu acesso VIP...";
+  const bumpDelivery =
+    hasBump && cfg.orderBump?.deliveryDestination?.trim()
+      ? `\n\n🎁 <b>Entrega ${bumpName}:</b>\n${cfg.orderBump.deliveryDestination.trim()}`
+      : "";
 
   try {
     charge = await createPixCharge({
@@ -1831,13 +1991,11 @@ export async function handlePixPlanPurchase(params: {
       botId: params.botId,
       leadId: params.leadId,
       amountCents,
-      description: `Plano ${plan.name} (${plan.duration || "Acesso Imediato"})`,
-      productName: plan.name,
-      successMessage:
-        cfg.plans?.deliveryFallback ||
-        "Pagamento confirmado com sucesso! Liberando seu acesso VIP...",
+      description: `Plano ${finalProductName} (${plan.duration || "Acesso Imediato"})${hasBump ? " [+OrderBump]" : ""}`,
+      productName: finalProductName,
+      successMessage: `${baseDelivery}${bumpDelivery}`,
       expiresAt: new Date(Date.now() + 30 * 60000).toISOString(),
-      idempotencyKey: `plan:${plan.id}:${amountCents}:lead:${params.leadId}`,
+      idempotencyKey: `plan:${plan.id}:${hasBump ? "ob" : "noob"}:${amountCents}:lead:${params.leadId}`,
       flowId: flow?.id || null,
     });
   } catch (error) {
@@ -1943,35 +2101,13 @@ export async function handlePixPlanPurchase(params: {
       token: params.token,
       chatId: params.chatId,
       chargeId: charge.id,
-      title: plan.name,
+      title: finalProductName,
       priceFormatted,
       pixCode: charge.pix_code,
       showBackToPlans: true,
     }),
     sideEffectsPromise,
   ]);
-
-  // Envio de Order Bump configurado (Seção 7) logo após gerar PIX
-  if (cfg.orderBump?.initialFlowEnabled && Number(cfg.orderBump?.price) > 0) {
-    const bumpCents = Math.max(100, Math.round(Number(cfg.orderBump.price) * 100));
-    const bumpTitle = (cfg.orderBump.productName || "Oferta Especial").trim().slice(0, 22);
-    const bumpPriceStr = (bumpCents / 100).toFixed(2).replace(".", ",");
-    const bumpText =
-      cfg.orderBump.ctaMessage?.trim() ||
-      cfg.orderBump.description?.trim() ||
-      `🎁 <b>${cfg.orderBump.productName || "Oferta Adicional Exclusiva"}</b>\nAdicione ao seu pedido por apenas <b>R$ ${bumpPriceStr}</b>!`;
-
-    const acceptLabel =
-      cfg.orderBump.acceptButtonText?.trim() || `✅ Sim, adicionar (+ R$ ${bumpPriceStr})`;
-    const refuseLabel = cfg.orderBump.refuseButtonText?.trim() || "Não, continuar só com o plano";
-
-    await sendMessage(params.token, params.chatId, bumpText, {
-      inline_keyboard: [
-        [{ text: acceptLabel, callback_data: `rmk_pix:${bumpCents}:${bumpTitle}` }],
-        [{ text: refuseLabel, callback_data: "decline_upsell" }],
-      ],
-    }).catch(() => undefined);
-  }
 }
 
 /**
@@ -2428,14 +2564,54 @@ async function sendCharge(
 }
 
 
-/** Envia as sequências de Upsell configuradas no editor (mídia + oferta + botão "Não quero" opcional). */
-async function dispatchConfiguredUpsells(token: string, chatId: number, sc: Record<string, any>) {
+/** Envia as sequências de Upsell configuradas (imediato ou agendado com delay, com mídia e planos do fluxo se vazio). */
+async function dispatchConfiguredUpsells(
+  token: string,
+  chatId: number,
+  sc: Record<string, any>,
+  ctx?: { userId: string; botId: string; leadId?: string | null; flowId?: string | null; orderId: string },
+) {
   const upsellCfg = sc?.["upsell"];
   if (!upsellCfg?.enabled || !Array.isArray(upsellCfg.sequences)) return;
 
   for (const seq of upsellCfg.sequences) {
     if (!seq?.enabled) continue;
-    const upPlans = Array.isArray(seq.plans) ? seq.plans : [];
+
+    // Se tem delay > 0 e temos contexto de agendamento, agenda na fila de upsell
+    const delayVal = Number(seq.delayValue || 0);
+    if (delayVal > 0 && ctx?.flowId && ctx?.leadId) {
+      try {
+        const { scheduleDelayedUpsell } = await import("@/lib/downsell.server");
+        await scheduleDelayedUpsell({
+          userId: ctx.userId,
+          botId: ctx.botId,
+          leadId: ctx.leadId,
+          chatId,
+          flowId: ctx.flowId,
+          orderId: ctx.orderId,
+          sequence: seq,
+        });
+        continue;
+      } catch (err) {
+        console.warn("[upsell-schedule-fallback]", err);
+      }
+    }
+
+    let upPlans = Array.isArray(seq.plans) && seq.plans.length > 0 ? seq.plans : [];
+    if (upPlans.length === 0 && Array.isArray(sc?.["plans"]?.items)) {
+      const discVal = Number(seq.discountValue || 0);
+      upPlans = sc["plans"].items.map((fp: any) => {
+        const orig = Number(fp.price) || 19.9;
+        const finalP =
+          seq.discountType === "percent" && discVal > 0
+            ? Math.max(1, Number((orig * (1 - discVal / 100)).toFixed(2)))
+            : seq.discountType === "fixed" && discVal > 0
+            ? Math.max(1, Number((orig - discVal).toFixed(2)))
+            : orig;
+        return { id: fp.id, name: fp.name, originalPrice: orig, discountPrice: finalP };
+      });
+    }
+
     const rows: Array<Array<{ text: string; callback_data: string }>> = [];
     for (const up of upPlans) {
       if (!up?.name?.trim()) continue;
@@ -2447,7 +2623,7 @@ async function dispatchConfiguredUpsells(token: string, chatId: number, sc: Reco
       rows.push([
         {
           text: `🔥 ${up.name.trim().slice(0, 24)} — R$ ${priceStr}`,
-          callback_data: `rmk_pix:${cents}:${up.name.trim().slice(0, 22)}`,
+          callback_data: `upsell_pay:${seq.id}:${up.id}`,
         },
       ]);
     }
@@ -2510,7 +2686,7 @@ async function dispatchConfiguredUpsells(token: string, chatId: number, sc: Reco
 export async function deliverForPayment(paymentId: string) {
   const { data: payment } = await supabaseAdmin
     .from("payments")
-    .select("id,user_id,bot_id,lead_id,amount_cents,description,success_message")
+    .select("id,user_id,bot_id,lead_id,amount_cents,description,product_name,success_message")
     .eq("id", paymentId)
     .maybeSingle();
   if (!payment || !payment.bot_id) return;
@@ -2525,6 +2701,25 @@ export async function deliverForPayment(paymentId: string) {
     : { data: null };
 
   const flow = await resolveBotFlow(payment.bot_id);
+  const sc = (flow?.simple_config ?? {}) as Record<string, any>;
+  const isUpsellOrder = Boolean(payment.description?.startsWith("Upsell ·"));
+  const hasOrderBump = Boolean(payment.description?.includes("[+OrderBump]"));
+  const obExtraDelivery =
+    hasOrderBump && sc?.["orderBump"]?.deliveryDestination?.trim()
+      ? `\n\n🎁 <b>Entrega ${sc["orderBump"].productName || "Bônus"}:</b>\n${sc["orderBump"].deliveryDestination.trim()}`
+      : "";
+
+  // Se o pedido pago já for um Upsell, entrega diretamente a mensagem/link de Upsell e não dispara loop
+  if (isUpsellOrder && bot?.token && lead?.telegram_id) {
+    const upsellMsg =
+      payment.success_message ||
+      sc?.["upsell"]?.deliveryMessage ||
+      sc?.["upsell"]?.deliveryDestination ||
+      "Seu acesso VIP de Upsell foi liberado com sucesso!";
+    await sendMessage(bot.token, Number(lead.telegram_id), `✅ ${upsellMsg}`);
+    await logActivity(payment.user_id, "entrega", "upsell entregue", payment.id);
+    return;
+  }
 
   const { data: steps } = flow
     ? await supabaseAdmin
@@ -2537,14 +2732,11 @@ export async function deliverForPayment(paymentId: string) {
 
   const deliverySteps = (steps ?? []) as unknown as StepRow[];
 
-  const sc = (flow?.simple_config ?? {}) as Record<string, any>;
-
   if (deliverySteps.length === 0) {
     const customApprovedText = (sc?.["payments"]?.approvedMessagePt || "").trim();
     const fallbackMessage =
       customApprovedText ||
       sc?.["plans"]?.deliveryFallback ||
-      sc?.["upsell"]?.deliveryMessage ||
       "Seu acesso VIP foi liberado com sucesso!";
 
     const btnUrl = (sc?.["payments"]?.approvedButtonUrl || "").trim();
@@ -2555,16 +2747,19 @@ export async function deliverForPayment(paymentId: string) {
         : undefined;
 
     if (bot?.token && lead?.telegram_id) {
-      await sendMessage(
-        bot.token,
-        Number(lead.telegram_id),
-        `✅ ${payment.success_message ?? "Pagamento confirmado!"}\n\n${fallbackMessage}`,
-        replyMarkup,
-      );
+      const baseText = payment.success_message?.includes(obExtraDelivery.trim())
+        ? `✅ ${payment.success_message}`
+        : `✅ ${payment.success_message ?? "Pagamento confirmado!"}\n\n${fallbackMessage}${obExtraDelivery}`;
+      await sendMessage(bot.token, Number(lead.telegram_id), baseText, replyMarkup);
       await logActivity(payment.user_id, "entrega", "produto entregue (fallback)", payment.id);
 
-      // Dispara Upsell configurado no editor (Seção 5), com mídia e botão "Não quero" opcional
-      await dispatchConfiguredUpsells(bot.token, Number(lead.telegram_id), sc);
+      await dispatchConfiguredUpsells(bot.token, Number(lead.telegram_id), sc, {
+        userId: payment.user_id,
+        botId: payment.bot_id,
+        leadId: payment.lead_id,
+        flowId: flow?.id ?? null,
+        orderId: payment.id,
+      });
     }
     return;
   }
@@ -2588,7 +2783,7 @@ export async function deliverForPayment(paymentId: string) {
       result = await sendMessage(
         bot.token,
         Number(lead.telegram_id),
-        `✅ ${payment.success_message ?? "Pagamento confirmado!"}\n\n${content}`,
+        `✅ ${payment.success_message ?? "Pagamento confirmado!"}\n\n${content}${obExtraDelivery}`,
         replyMarkup,
       );
     }
@@ -2617,7 +2812,7 @@ export async function deliverForPayment(paymentId: string) {
     }
   }
 
-  // Upsell: oferta enviada logo após o pagamento aprovado.
+  // Upsell: oferta enviada logo após o pagamento aprovado (ou agendada com delay).
   if (flow && bot?.token && lead?.telegram_id) {
     await sendFlowOffers({
       token: bot.token,
@@ -2625,13 +2820,18 @@ export async function deliverForPayment(paymentId: string) {
       flowId: flow.id,
       kind: "upsell",
     });
-    await dispatchConfiguredUpsells(bot.token, Number(lead.telegram_id), sc);
+    await dispatchConfiguredUpsells(bot.token, Number(lead.telegram_id), sc, {
+      userId: payment.user_id,
+      botId: payment.bot_id,
+      leadId: payment.lead_id,
+      flowId: flow.id,
+      orderId: payment.id,
+    });
   }
 
   if (payment.lead_id) {
     await supabaseAdmin.from("leads").update({ status: "converted" }).eq("id", payment.lead_id);
   }
-
 }
 
 /* ──────────────── Ofertas por fluxo (order bump, upsell, downsell) ──────────────── */

@@ -295,8 +295,11 @@ function formatCallbackActionLabel(data: string): string {
   if (data === "view_plans" || data === "nav:plans") return "📋 Clicou em: Ver Planos";
   if (data === "nav:lang") return "🌐 Clicou em: Alterar Idioma";
   if (data === "nav:curr") return "💱 Clicou em: Alterar Moeda";
-  if (data.startsWith("pix_plan:")) return "💠 Selecionou plano no bot (gerando PIX)";
-  if (data.startsWith("intl_plan:")) return "💳 Selecionou plano internacional (Stripe)";
+  if (data.startsWith("pix_plan:")) return "💠 Selecionou plano no bot";
+  if (data.startsWith("intl_plan:")) return "💳 Selecionou plano internacional";
+  if (data.startsWith("ob_accept:") || data.startsWith("ob_intl_accept:")) return "🎁 Aceitou Order Bump";
+  if (data.startsWith("ob_decline:") || data.startsWith("ob_intl_decline:")) return "➡️ Continuou sem Order Bump";
+  if (data.startsWith("upsell_pay:")) return "🚀 Clicou na oferta de Upsell";
   if (data.startsWith("copy_pix:")) return "📋 Clicou em: Copiar Código PIX";
   if (data.startsWith("check_payment:")) return "✅ Clicou em: Já Paguei";
   if (data.startsWith("downsell_pay:")) return "🔥 Clicou na oferta de Downsell";
@@ -376,6 +379,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
             sendIntlPlansMenu,
             handleInternationalPlanPurchase,
             handlePixPlanPurchase,
+            maybeSendOrderBumpBeforeCharge,
             handleSettingsMenu,
             getLeadPreferences,
             runFlowForLead,
@@ -482,16 +486,33 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
               chatId,
             });
 
-            import("@/lib/downsell.server")
-              .then(({ scheduleStartDownsells, processScheduledDownsells }) =>
-                scheduleStartDownsells({
-                  userId: bot.user_id,
-                  botId: bot.id,
-                  leadId: leadCache.get(leadKey)?.id ?? fallbackLeadId,
-                  chatId,
-                }).then(() => processScheduledDownsells()),
-              )
-              .catch((e) => console.warn("[downsell-start-schedule-bg]", e));
+            // Aguarda até 2s para garantir que o lead exista e os downsells de /start sejam salvos antes da Vercel encerrar a função
+            try {
+              const resolvedLeadId =
+                leadCache.get(leadKey)?.id ??
+                (await Promise.race([
+                  resolveOrCreateLead(supabaseAdmin, bot, fromUser),
+                  new Promise<null>((r) => setTimeout(() => r(null), 1200)),
+                ])) ??
+                fallbackLeadId;
+              const { scheduleStartDownsells, processScheduledDownsells } = await import(
+                "@/lib/downsell.server"
+              );
+              await Promise.race([
+                Promise.allSettled([
+                  scheduleStartDownsells({
+                    userId: bot.user_id,
+                    botId: bot.id,
+                    leadId: resolvedLeadId,
+                    chatId,
+                  }),
+                  processScheduledDownsells(),
+                ]),
+                new Promise((r) => setTimeout(r, 2000)),
+              ]);
+            } catch (e) {
+              console.warn("[downsell-start-schedule-bg]", e);
+            }
 
             return Response.json({ ok: true });
           }
@@ -601,9 +622,46 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
             return Response.json({ ok: true });
           }
 
-          // 3. Seleção de Plano Internacional (Stripe Checkout Nativo)
+          // 3. Seleção de Plano Internacional (exibe Order Bump antes do checkout se ativo)
           if (data.startsWith("intl_plan:")) {
-            const [, planId, currency] = data.split(":");
+            const parts = data.split(":");
+            const planId = parts[1] || "";
+            const currency = (parts[2] as "USD" | "EUR" | "GBP") || "USD";
+            const showedBump = await maybeSendOrderBumpBeforeCharge({
+              userId: bot.user_id,
+              botId: bot.id,
+              token: bot.token,
+              leadId,
+              chatId,
+              planId,
+              currency,
+            });
+            if (!showedBump) {
+              await handleInternationalPlanPurchase({
+                userId: bot.user_id,
+                botId: bot.id,
+                token: bot.token,
+                leadId,
+                chatId,
+                planId,
+                currency,
+              });
+            }
+            return Response.json({ ok: true });
+          }
+
+          // 3.1 Aceitar / Recusar Order Bump Internacional
+          if (data.startsWith("ob_intl_accept:") || data.startsWith("ob_intl_decline:")) {
+            const includeOrderBump = data.startsWith("ob_intl_accept:");
+            const payload = data.slice(includeOrderBump ? 15 : 16);
+            const parts = payload.split(":");
+            const planId = parts[0] || "";
+            const currency = (parts[1] as "USD" | "EUR" | "GBP") || "USD";
+            if (cbMessageId) {
+              editMessageReplyMarkup(bot.token, chatId, cbMessageId, { inline_keyboard: [] }).catch(
+                () => undefined,
+              );
+            }
             await handleInternationalPlanPurchase({
               userId: bot.user_id,
               botId: bot.id,
@@ -611,14 +669,46 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
               leadId,
               chatId,
               planId,
-              currency: (currency as "USD" | "EUR" | "GBP") || "USD",
+              currency,
+              includeOrderBump,
             });
             return Response.json({ ok: true });
           }
 
-          // 4. Seleção de Plano Brasileiro via PIX
+          // 4. Seleção de Plano Brasileiro via PIX (exibe Order Bump antes do PIX se ativo)
           if (data.startsWith("pix_plan:")) {
             const planId = data.slice(9);
+            const showedBump = await maybeSendOrderBumpBeforeCharge({
+              userId: bot.user_id,
+              botId: bot.id,
+              token: bot.token,
+              leadId,
+              chatId,
+              planId,
+              currency: "BRL",
+            });
+            if (!showedBump) {
+              await handlePixPlanPurchase({
+                userId: bot.user_id,
+                botId: bot.id,
+                token: bot.token,
+                leadId,
+                chatId,
+                planId,
+              });
+            }
+            return Response.json({ ok: true });
+          }
+
+          // 4.1 Aceitar / Recusar Order Bump PIX (soma valor no mesmo PIX ou segue só com o plano)
+          if (data.startsWith("ob_accept:") || data.startsWith("ob_decline:")) {
+            const includeOrderBump = data.startsWith("ob_accept:");
+            const planId = data.slice(includeOrderBump ? 10 : 11);
+            if (cbMessageId) {
+              editMessageReplyMarkup(bot.token, chatId, cbMessageId, { inline_keyboard: [] }).catch(
+                () => undefined,
+              );
+            }
             await handlePixPlanPurchase({
               userId: bot.user_id,
               botId: bot.id,
@@ -626,6 +716,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
               leadId,
               chatId,
               planId,
+              includeOrderBump,
             });
             return Response.json({ ok: true });
           }
@@ -703,10 +794,28 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
           // 6.1 Compra de Downsell via Botão Inline
           if (data.startsWith("downsell_pay:")) {
             const parts = data.slice(13).split(":");
-            const seqId = parts[0];
-            const planId = parts[1];
+            const seqId = parts[0] || "";
+            const planId = parts[1] || "";
             const { handleDownsellPurchase } = await import("@/lib/downsell.server");
             await handleDownsellPurchase({
+              userId: bot.user_id,
+              botId: bot.id,
+              token: bot.token,
+              leadId,
+              chatId,
+              seqId,
+              planId,
+            });
+            return Response.json({ ok: true });
+          }
+
+          // 6.1b Compra de Upsell via Botão Inline (com entrega própria de Upsell)
+          if (data.startsWith("upsell_pay:")) {
+            const parts = data.slice(11).split(":");
+            const seqId = parts[0] || "";
+            const planId = parts[1] || "";
+            const { handleUpsellPurchase } = await import("@/lib/downsell.server");
+            await handleUpsellPurchase({
               userId: bot.user_id,
               botId: bot.id,
               token: bot.token,

@@ -344,22 +344,117 @@ export async function creditPayment(paymentId: string, ip?: string | null) {
   }
 }
 
+/** Cache em memória da cotação ao vivo de moedas estrangeiras para BRL (15 min). */
+const FX_FALLBACK_RATES: Record<string, number> = {
+  BRL: 1,
+  USD: 5.7,
+  EUR: 6.15,
+  GBP: 7.2,
+};
+let fxCache: { rates: Record<string, number>; expiresAt: number } | null = null;
+
+export async function getLiveBrlRates(): Promise<Record<string, number>> {
+  if (fxCache && fxCache.expiresAt > Date.now()) return fxCache.rates;
+  try {
+    const res = await fetch("https://economia.awesomeapi.com.br/json/last/USD-BRL,EUR-BRL,GBP-BRL", {
+      signal: AbortSignal.timeout(3500),
+    });
+    if (res.ok) {
+      const json = (await res.json()) as Record<string, { bid?: string }>;
+      const rates: Record<string, number> = {
+        BRL: 1,
+        USD: Number(json["USDBRL"]?.bid) || FX_FALLBACK_RATES["USD"]!,
+        EUR: Number(json["EURBRL"]?.bid) || FX_FALLBACK_RATES["EUR"]!,
+        GBP: Number(json["GBPBRL"]?.bid) || FX_FALLBACK_RATES["GBP"]!,
+      };
+      fxCache = { rates, expiresAt: Date.now() + 15 * 60 * 1000 };
+      return rates;
+    }
+  } catch {
+    // usa fallback seguro
+  }
+  return FX_FALLBACK_RATES;
+}
+
+export function formatAmountWithCurrency(amountCents: number, currencyRaw?: string | null): string {
+  const curr = (currencyRaw || "BRL").toUpperCase();
+  const value = (Number(amountCents) || 0) / 100;
+  if (curr === "BRL") return `R$ ${value.toFixed(2).replace(".", ",")}`;
+  if (curr === "EUR") return `€ ${value.toFixed(2).replace(".", ",")} EUR`;
+  if (curr === "GBP") return `£ ${value.toFixed(2)} GBP`;
+  return `$ ${value.toFixed(2)} ${curr}`;
+}
+
 /**
- * Aprovação completa de um pagamento: crédito na carteira (com comissão),
- * split do gateway, notificação e entrega automática do produto no Telegram.
+ * Aprovação completa de um pagamento: conversão cambial para BRL (quando moeda estrangeira),
+ * crédito na carteira (com desconto de 9,9%), split do gateway, notificação detalhada e entrega automática.
  * É idempotente — chamar duas vezes não credita duas vezes.
  */
 export async function approvePayment(paymentId: string, ip?: string | null) {
   const { data: payment } = await supabaseAdmin
     .from("payments")
-    .select("id,user_id,status,amount_cents,description,product_name,lead_id")
+    .select("id,user_id,status,amount_cents,net_cents,fee_cents,currency,description,product_name,lead_id")
     .eq("id", paymentId)
     .maybeSingle();
   if (!payment) return { ok: false, message: "Pagamento não encontrado" } as const;
+  if (payment.status === "approved") {
+    return { ok: true, message: "Pagamento já processado", duplicate: true } as const;
+  }
+
+  const origCurrency = (payment.currency || "BRL").toUpperCase();
+  const origAmountCents = Number(payment.amount_cents || 0);
+  const origFormatted = formatAmountWithCurrency(origAmountCents, origCurrency);
+  const productLabel = payment.product_name ?? payment.description ?? "Plano";
+
+  let grossBrlCents = origAmountCents;
+
+  // Se foi gerado em moeda estrangeira (USD, EUR, GBP), converte para BRL antes do crédito de 9,9% na carteira
+  if (origCurrency !== "BRL") {
+    const rates = await getLiveBrlRates();
+    const rate = rates[origCurrency] ?? FX_FALLBACK_RATES[origCurrency] ?? 5.7;
+    grossBrlCents = Math.max(100, Math.round(origAmountCents * rate));
+    const estFee = Math.floor((grossBrlCents * 9.9) / 100);
+    const estNet = Math.max(0, grossBrlCents - estFee);
+    const estNetStr = (estNet / 100).toFixed(2).replace(".", ",");
+    const cleanBaseDesc = (payment.product_name || payment.description || "Plano").split(" · ")[0];
+
+    try {
+      await supabaseAdmin
+        .from("payments")
+        .update({
+          amount_cents: grossBrlCents,
+          description: `${cleanBaseDesc} · ${origFormatted} → Líq. R$ ${estNetStr}`,
+        })
+        .eq("id", payment.id);
+    } catch (convErr) {
+      console.warn("[approvePayment-fx-update-warn]", convErr);
+    }
+  }
 
   const credited = await creditPayment(payment.id, ip ?? null);
   if (!credited.ok) return { ok: false, message: credited.message || "Falha ao creditar" } as const;
   if (credited.duplicate) return { ok: true, message: "Pagamento já processado", duplicate: true } as const;
+
+  // Lê o valor líquido exato creditado (já descontando 9,9%)
+  let feeBrlCents = Math.floor((grossBrlCents * 9.9) / 100);
+  let netBrlCents = Math.max(0, grossBrlCents - feeBrlCents);
+  try {
+    const { data: updatedPay } = await supabaseAdmin
+      .from("payments")
+      .select("amount_cents,fee_cents,net_cents")
+      .eq("id", payment.id)
+      .maybeSingle();
+    if (updatedPay && Number(updatedPay.net_cents) > 0) {
+      netBrlCents = Number(updatedPay.net_cents);
+      feeBrlCents = Number(updatedPay.fee_cents || feeBrlCents);
+      grossBrlCents = Number(updatedPay.amount_cents || grossBrlCents);
+    } else {
+      await supabaseAdmin
+        .from("payments")
+        .update({ fee_cents: feeBrlCents, net_cents: netBrlCents })
+        .eq("id", payment.id);
+    }
+  } catch {}
 
   try {
     const { applyGatewaySplits } = await import("@/lib/payments/gateways.server");
@@ -384,32 +479,38 @@ export async function approvePayment(paymentId: string, ip?: string | null) {
   }
 
   const { deliverForPayment, notify, logActivity } = await import("@/lib/telegram.server");
-  const amountFormatted = (payment.amount_cents / 100).toFixed(2).replace(".", ",");
-  const productLabel = payment.product_name ?? payment.description ?? "Plano";
+  const grossBrlFormatted = (grossBrlCents / 100).toFixed(2).replace(".", ",");
+  const netBrlFormatted = (netBrlCents / 100).toFixed(2).replace(".", ",");
 
-  await logActivity(
-    payment.user_id,
-    "pagamento",
-    `PIX aprovado e pago por ${leadName} - R$ ${amountFormatted} (${productLabel})`,
-    payment.id,
-    {
-      ip: ip ?? null,
-      lead_name: leadName,
-      lead_id: payment.lead_id,
-      amount_cents: payment.amount_cents,
-      product: productLabel,
-      status: "approved",
-    }
-  );
+  const logMessage =
+    origCurrency !== "BRL"
+      ? `Venda Aprovada (${origCurrency}) por ${leadName} · ${origFormatted} → Líquido R$ ${netBrlFormatted} (já com -9,9%) — ${productLabel}`
+      : `PIX Aprovado por ${leadName} · Líquido R$ ${netBrlFormatted} (bruto R$ ${grossBrlFormatted} · -9,9%) — ${productLabel}`;
 
-  await notify(
-    payment.user_id,
-    "success",
-    `💸 Venda Aprovada de ${leadName}!`,
-    `Você recebeu R$ ${amountFormatted} de ${leadName} no CASHBOT! (${productLabel})`,
-    "payment",
-    payment.id,
-  );
+  const notifTitle =
+    origCurrency !== "BRL"
+      ? `💸 Venda Aprovada (${origCurrency}) de ${leadName}!`
+      : `💸 Venda Aprovada (PIX) de ${leadName}!`;
+
+  const notifBody =
+    origCurrency !== "BRL"
+      ? `${origFormatted} convertido → R$ ${netBrlFormatted} líquidos na sua carteira (já com desconto de 9,9%) · ${productLabel}`
+      : `R$ ${netBrlFormatted} líquidos na sua carteira (bruto R$ ${grossBrlFormatted}, já com desconto de 9,9%) · ${productLabel}`;
+
+  await logActivity(payment.user_id, "pagamento", logMessage, payment.id, {
+    ip: ip ?? null,
+    lead_name: leadName,
+    lead_id: payment.lead_id,
+    currency: origCurrency,
+    original_amount_cents: origAmountCents,
+    amount_cents: grossBrlCents,
+    fee_cents: feeBrlCents,
+    net_cents: netBrlCents,
+    product: productLabel,
+    status: "approved",
+  });
+
+  await notify(payment.user_id, "success", notifTitle, notifBody, "payment", payment.id);
   await deliverForPayment(payment.id);
 
   // Cancela qualquer downsell pendente para este lead/pedido imediatamente
