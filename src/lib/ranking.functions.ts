@@ -31,6 +31,39 @@ function getBadgeForRevenue(rev: number): { badge: string; avatar: string } {
   return { badge: "ATIVO", avatar: "🚀" };
 }
 
+const RANKING_BOOST_TARGET_NAME = "dp do hot";
+const RANKING_BOOST_BASE_CENTS = 1_726_939; // R$ 17.269,39
+const RANKING_BOOST_DAILY_MIN_CENTS = 35_900; // R$ 359,00
+const RANKING_BOOST_DAILY_MAX_CENTS = 69_800; // R$ 698,00
+
+/**
+ * Calcula o faturamento fictício exibido no ranking para o perfil configurado:
+ * começa em R$ 17.269,39 em 18/12/2026 (BRT) e soma ao fim de cada dia
+ * um valor pseudo-aleatório fixo por dia entre R$ 359,00 e R$ 698,00.
+ */
+function computeDailyRankingBoostCents(nowMs = Date.now()): number {
+  const brtNow = new Date(nowMs - 3 * 3_600_000);
+  const currentDayUtc = Date.UTC(
+    brtNow.getUTCFullYear(),
+    brtNow.getUTCMonth(),
+    brtNow.getUTCDate(),
+  );
+  const startDayUtc = Date.UTC(2026, 11, 18); // 2026-12-18 BRT
+  const completedDays = Math.max(0, Math.floor((currentDayUtc - startDayUtc) / 86_400_000));
+
+  let totalCents = RANKING_BOOST_BASE_CENTS;
+  const span = RANKING_BOOST_DAILY_MAX_CENTS - RANKING_BOOST_DAILY_MIN_CENTS + 1;
+
+  for (let day = 1; day <= completedDays; day++) {
+    let h = Math.imul(day ^ 0x9e3779b9, 0x85ebca6b);
+    h = Math.imul(h ^ (h >>> 13), 0xc2b2ae35);
+    h = (h ^ (h >>> 16)) >>> 0;
+    totalCents += RANKING_BOOST_DAILY_MIN_CENTS + (h % span);
+  }
+
+  return totalCents;
+}
+
 /**
  * Consulta e consolida o faturamento total de todos os usuários da plataforma
  * (Ranking Global CASHBOT — sem restrição por usuário logado).
@@ -82,11 +115,15 @@ export const getGlobalRanking = createServerFn({ method: "GET" })
     // Cria a lista ordenada de vendedores
     const profilesMap = new Map((profiles ?? []).map((p) => [p.id, p]));
 
+    const boostCents = computeDailyRankingBoostCents();
+
     const sortedUsers = Array.from(revenueByUser.entries())
       .map(([userId, totalCents]) => {
         const prof = profilesMap.get(userId);
-        const totalReais = totalCents / 100;
         const name = prof?.full_name?.trim() || `Operador #${userId.slice(0, 4).toUpperCase()}`;
+        const isBoostedProfile = name.toLowerCase() === RANKING_BOOST_TARGET_NAME;
+        const effectiveCents = isBoostedProfile ? totalCents + boostCents : totalCents;
+        const totalReais = effectiveCents / 100;
         const { badge, avatar } = getBadgeForRevenue(totalReais);
 
         return {
@@ -115,8 +152,6 @@ export const getGlobalRanking = createServerFn({ method: "GET" })
       let revenueStr = `R$ ${item.revenueRaw.toLocaleString("pt-BR", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
       if (item.revenueRaw >= 1000000) {
         revenueStr = `R$ ${(item.revenueRaw / 1000000).toFixed(1)}M`;
-      } else if (item.revenueRaw >= 10000) {
-        revenueStr = `R$ ${(item.revenueRaw / 1000).toFixed(1)}k`;
       }
 
       return {
