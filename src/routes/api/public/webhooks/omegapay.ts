@@ -3,16 +3,26 @@ import { approvePayment } from "@/lib/finance.server";
 import { supabaseAdmin } from "@/integrations/supabase/client.server";
 
 /**
- * Webhook oficial da Omega Payments (OmegaPay).
- * Notificações em tempo real sobre pagamentos PIX recebidos.
- * Eventos monitorados: TRANSACTION_PAID, TRANSACTION_CREATED, etc.
+ * Webhook PIX em tempo real (https://www.botcashx.online/api/public/webhooks/omegapay).
  */
-
 export const Route = createFileRoute("/api/public/webhooks/omegapay")({
   server: {
     handlers: {
       POST: async ({ request }) => {
         try {
+          // Se um segredo opcional estiver configurado, exige ?token= ou header x-webhook-secret
+          const expectedToken = (process.env.OMEGAPAY_WEBHOOK_SECRET || "").trim();
+          if (expectedToken) {
+            const url = new URL(request.url, "https://www.botcashx.online");
+            const provided =
+              url.searchParams.get("token") ||
+              request.headers.get("x-webhook-secret") ||
+              (request.headers.get("authorization") || "").replace(/^Bearer\s+/i, "").trim();
+            if (provided !== expectedToken) {
+              return Response.json({ ok: false, error: "Unauthorized" }, { status: 401 });
+            }
+          }
+
           const raw = await request.text();
           let body: any = {};
           try {
@@ -21,27 +31,25 @@ export const Route = createFileRoute("/api/public/webhooks/omegapay")({
             return new Response("Invalid JSON", { status: 400 });
           }
 
-          const event = body.event || "";
+          const event = String(body.event || "");
           const transaction = body.transaction || {};
-          const status = (transaction.status || body.status || "").toUpperCase();
-          const identifier = transaction.identifier || body.identifier || body.metadata?.orderId || "";
-          const transactionId = transaction.id || body.transactionId || "";
+          const status = String(transaction.status || body.status || "").toUpperCase();
+          const identifier = String(transaction.identifier || body.identifier || body.metadata?.orderId || "").trim();
+          const transactionId = String(transaction.id || body.transactionId || "").trim();
 
-          console.log("[omegapay-webhook-received]", { event, status, identifier, transactionId });
-
-          // Idempotência básica para evitar reprocessamento
+          // Idempotência real
           if (transactionId) {
-            try {
-              await supabaseAdmin.from("webhook_events").insert({
-                provider: "omegapay",
-                event_id: `${transactionId}_${event || status}`,
-                event_type: event || status,
-                payload: body as never,
-              });
-            } catch {}
+            const { error: dedupeErr } = await supabaseAdmin.from("webhook_events").insert({
+              provider: "omegapay",
+              event_id: `${transactionId}_${event || status}`,
+              event_type: event || status || "event",
+              payload: body as never,
+            });
+            if (dedupeErr?.code === "23505") {
+              return Response.json({ ok: true, duplicate: true });
+            }
           }
 
-          // Se a transação foi paga com sucesso
           const isPaid =
             event === "TRANSACTION_PAID" ||
             status === "COMPLETED" ||
@@ -50,35 +58,58 @@ export const Route = createFileRoute("/api/public/webhooks/omegapay")({
             Boolean(transaction.payedAt);
 
           if (isPaid) {
-            let paymentId = identifier;
+            let paymentRow: { id: string; lead_id: string | null; external_id: string | null; status: string } | null = null;
 
-            // Se não temos o identifier direto, busca pelo external_id na tabela payments
-            if (!paymentId && transactionId) {
-              const { data: p } = await supabaseAdmin
+            if (identifier) {
+              const { data: byId } = await supabaseAdmin
                 .from("payments")
-                .select("id")
-                .eq("external_id", transactionId)
+                .select("id,lead_id,external_id,status")
+                .eq("id", identifier)
                 .maybeSingle();
-              if (p?.id) paymentId = p.id;
+              if (byId) paymentRow = byId;
             }
 
-            if (paymentId) {
-              const result = await approvePayment(paymentId);
-              console.log("[omegapay-payment-approved]", { paymentId, result });
+            if (!paymentRow && transactionId) {
+              const { data: byExt } = await supabaseAdmin
+                .from("payments")
+                .select("id,lead_id,external_id,status")
+                .eq("external_id", transactionId)
+                .maybeSingle();
+              if (byExt) paymentRow = byExt;
+            }
 
-              // Cancela downsells pendentes associados
+            if (paymentRow) {
+              // Validação de consistência: se temos external_id salvo e o webhook trouxe outro transactionId, rejeita
+              if (
+                paymentRow.external_id &&
+                transactionId &&
+                paymentRow.external_id !== transactionId
+              ) {
+                console.warn("[pix-webhook-tx-mismatch]", {
+                  paymentId: paymentRow.id,
+                  expected: paymentRow.external_id,
+                  received: transactionId,
+                });
+                return Response.json({ ok: false, error: "Transaction mismatch" }, { status: 400 });
+              }
+
+              const result = await approvePayment(paymentRow.id);
+              console.log("[pix-payment-approved]", { paymentId: paymentRow.id, result });
+
               try {
                 const { cancelPendingDownsells } = await import("@/lib/downsell.server");
-                await cancelPendingDownsells({ orderId: paymentId });
+                await cancelPendingDownsells({
+                  leadId: paymentRow.lead_id || undefined,
+                  orderId: paymentRow.id,
+                });
               } catch {}
             }
           }
 
-          // A OmegaPay exige retorno HTTP 2XX para confirmar recebimento
           return Response.json({ ok: true, received: true });
         } catch (err: any) {
-          console.error("[omegapay-webhook-error]", err);
-          return Response.json({ ok: false, error: err?.message || "Internal error" }, { status: 500 });
+          console.error("[pix-webhook-error]", err);
+          return Response.json({ ok: false, error: "Internal error" }, { status: 500 });
         }
       },
     },

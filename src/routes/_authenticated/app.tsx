@@ -63,10 +63,16 @@ function AppLayout() {
     staleTime: 30_000,
     refetchInterval: 30_000,
     queryFn: async () => {
-      const [{ data: userData }, { data: paidRows }] = await Promise.all([
-        supabase.auth.getUser(),
-        supabase.from("payments").select("amount_cents").eq("status", "approved").limit(1000),
-      ]);
+      const { data: userData } = await supabase.auth.getUser();
+      const uid = userData.user?.id;
+      const { data: paidRows } = uid
+        ? await supabase
+            .from("payments")
+            .select("amount_cents")
+            .eq("user_id", uid)
+            .eq("status", "approved")
+            .limit(1000)
+        : { data: [] };
       const approvedCents = (paidRows ?? []).reduce((s, p) => s + (p.amount_cents || 0), 0);
       const userName =
         (userData.user?.user_metadata?.["full_name"] as string | undefined) ||
@@ -138,17 +144,54 @@ function AppLayout() {
       }
     };
 
+    const emitNotificationAlert = (n: any) => {
+      if (!n?.id) return;
+      const isApproved = n.type === "success";
+      const notifType: "approved" | "generated" = isApproved ? "approved" : "generated";
+      const dedupId = n.entity === "payment" && n.entity_id ? n.entity_id : n.id;
+
+      // Usa a mesma chave determinística de `payments` (`${paymentId}:generated|approved`) para garantir
+      // alertas de PIX E Internacionais sem nunca duplicar!
+      const alerted = triggerSaleNotification({
+        id: dedupId,
+        type: notifType,
+        amountFormatted: n.title || (isApproved ? "💸 Venda Aprovada!" : "⏳ Nova venda gerada!"),
+        productName: n.body || "",
+      });
+      if (alerted) {
+        if (isApproved) {
+          toast.success(n.body || n.title || "💸 Venda Aprovada!", { duration: 6000 });
+        } else {
+          toast.info(n.body || n.title || "⏳ Nova venda gerada!", { duration: 5000 });
+        }
+        qc.invalidateQueries({ queryKey: ["notifications"] });
+        qc.invalidateQueries({ queryKey: ["finance"] });
+        qc.invalidateQueries({ queryKey: ["payments"] });
+        qc.invalidateQueries({ queryKey: ["header-revenue-goal"] });
+      }
+    };
+
+    let currentUid: string | null = null;
+
     const syncRecentPayments = async () => {
       try {
+        if (!currentUid) {
+          const { data: u } = await supabase.auth.getUser();
+          currentUid = u.user?.id ?? null;
+        }
+        if (!currentUid) return;
+
         const [{ data: rows }, { data: notifRows }] = await Promise.all([
           supabase
             .from("payments")
-            .select("id,status,amount_cents,net_cents,currency,product_name,description,created_at")
+            .select("id,user_id,status,amount_cents,net_cents,currency,product_name,description,created_at")
+            .eq("user_id", currentUid)
             .order("created_at", { ascending: false })
             .limit(15),
           supabase
             .from("notifications")
-            .select("id,type,title,body,entity,entity_id,created_at")
+            .select("id,user_id,type,title,body,entity,entity_id,created_at")
+            .eq("user_id", currentUid)
             .order("created_at", { ascending: false })
             .limit(15),
         ]);
@@ -192,13 +235,7 @@ function AppLayout() {
               if (seenSet.has(n.id)) continue;
               seenSet.add(n.id);
               hasNewNotif = true;
-              // Eventos de pagamento já são alertados pela tabela `payments` (evita notificação duplicada)
-              if (n.entity !== "payment" && n.entity_id) {
-                const notifType = n.type === "success" ? "approved" : "generated";
-                if (claimSaleNotificationKey(`${n.entity_id}:${notifType}`)) {
-                  toast.info(n.body || n.title, { duration: 5000 });
-                }
-              }
+              emitNotificationAlert(n);
             }
             if (hasNewNotif) {
               qc.invalidateQueries({ queryKey: ["notifications"] });
@@ -260,6 +297,7 @@ function AppLayout() {
         (payload: any) => {
           const rec = payload.new;
           if (!rec?.id) return;
+          if (currentUid && rec.user_id && rec.user_id !== currentUid) return;
           const prevStatus = seenPaymentStatesRef.current.get(rec.id);
           seenPaymentStatesRef.current.set(rec.id, rec.status);
 
@@ -278,12 +316,11 @@ function AppLayout() {
           table: "notifications",
         },
         (payload: any) => {
-          // Atualiza o sininho em tempo real sem disparar 2º toast/notificação duplicada (já alertada em `payments`)
           const rec = payload.new;
-          if (rec?.id) seenNotificationIdsRef.current.add(rec.id);
-          qc.invalidateQueries({ queryKey: ["notifications"] });
-          qc.invalidateQueries({ queryKey: ["finance"] });
-          qc.invalidateQueries({ queryKey: ["payments"] });
+          if (!rec?.id) return;
+          if (currentUid && rec.user_id && rec.user_id !== currentUid) return;
+          seenNotificationIdsRef.current.add(rec.id);
+          emitNotificationAlert(rec);
         },
       )
       .subscribe();

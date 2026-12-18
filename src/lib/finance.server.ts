@@ -65,27 +65,29 @@ function isUuid(val?: string | null): val is string {
  * A chave de idempotência evita cobranças duplicadas para o mesmo evento.
  */
 export async function createPixCharge(input: CreateChargeInput) {
-  if (input.idempotencyKey) {
+  let effectiveIdempotencyKey = input.idempotencyKey;
+  if (effectiveIdempotencyKey) {
     try {
       const { data: existing } = await supabaseAdmin
         .from("payments")
         .select("id,pix_code,amount_cents,description,product_name,success_message,status,provider")
-        .eq("idempotency_key", input.idempotencyKey)
+        .eq("idempotency_key", effectiveIdempotencyKey)
         .maybeSingle();
 
-      // Só reaproveita cobranças pendentes válidas geradas via OmegaPay com o mesmo valor
+      // Reaproveita cobranças pendentes válidas com o mesmo valor
       if (
         existing &&
         existing.pix_code &&
         existing.status === "pending" &&
-        existing.provider === "omegapay" &&
         existing.amount_cents === input.amountCents
       ) {
-        // Reutiliza o PIX pendente sem disparar notificação duplicada do mesmo pedido
         return existing;
       }
-      if (existing) {
-        await supabaseAdmin.from("payments").delete().eq("id", existing.id);
+      if (existing && existing.status === "approved") {
+        // NUNCA apagar um pagamento já aprovado; gera nova chave para nova compra
+        effectiveIdempotencyKey = `${effectiveIdempotencyKey}:${Date.now()}`;
+      } else if (existing) {
+        await supabaseAdmin.from("payments").delete().eq("id", existing.id).neq("status", "approved");
       }
     } catch (idempErr) {
       console.warn("[createPixCharge-idempotency-warn]", idempErr);
@@ -161,7 +163,7 @@ export async function createPixCharge(input: CreateChargeInput) {
         fee_cents: feeCents,
         net_cents: netCents,
         platform_fee_percent: percent,
-        idempotency_key: input.idempotencyKey ?? null,
+        idempotency_key: effectiveIdempotencyKey ?? null,
       })
       .select("id,pix_code,amount_cents,description,product_name,success_message,status")
       .maybeSingle();
@@ -261,9 +263,12 @@ export async function createPixCharge(input: CreateChargeInput) {
     }
   })();
 
-  // Aguarda até 1500ms para garantir que o update no banco e o Web Push concluam antes do freeze da Vercel
+  // Garante persistência obrigatória de pix_code e external_id antes de responder
+  await updatePromise.catch((e) => console.warn("[createPixCharge-update-err]", e));
+
+  // Aguarda até 1500ms para o log e Web Push concluírem antes do freeze da Vercel
   await Promise.race([
-    Promise.allSettled([updatePromise, notifyAndLogPromise]),
+    notifyAndLogPromise,
     new Promise((resolve) => setTimeout(resolve, 1500)),
   ]);
 
@@ -291,17 +296,23 @@ export async function creditPayment(paymentId: string, ip?: string | null) {
     console.warn("[creditPayment-rpc-catch]", rpcErr);
   }
 
-  // Fallback garantido: atualiza diretamente o status em payments para aprovado
+  // Fallback idempotente: só aprova se ainda estiver pending
   try {
-    const { error: updErr } = await supabaseAdmin
+    const { data: updated, error: updErr } = await supabaseAdmin
       .from("payments")
       .update({ status: "approved", paid_at: new Date().toISOString() })
-      .eq("id", paymentId);
+      .eq("id", paymentId)
+      .eq("status", "pending")
+      .select("id")
+      .maybeSingle();
 
-    if (!updErr) {
-      return { ok: true, message: "Pagamento aprovado via fallback", duplicate: false } as const;
+    if (updErr) {
+      return { ok: false, message: updErr.message } as const;
     }
-    return { ok: false, message: updErr.message } as const;
+    if (!updated) {
+      return { ok: true, message: "Pagamento já processado", duplicate: true } as const;
+    }
+    return { ok: true, message: "Pagamento aprovado via fallback", duplicate: false } as const;
   } catch (err: any) {
     return { ok: false, message: err?.message || "Erro ao atualizar pagamento" } as const;
   }
@@ -371,7 +382,7 @@ export async function approvePayment(paymentId: string, ip?: string | null) {
 
   let grossBrlCents = origAmountCents;
 
-  // Se foi gerado em moeda estrangeira (USD, EUR, GBP), converte para BRL antes do crédito de 9,9% na carteira
+  // Se foi gerado em moeda estrangeira (USD, EUR, GBP), converte atomicamente para BRL antes do crédito de 9,9%
   if (origCurrency !== "BRL") {
     const rates = await getLiveBrlRates();
     const rate = rates[origCurrency] ?? FX_FALLBACK_RATES[origCurrency] ?? 5.7;
@@ -382,13 +393,33 @@ export async function approvePayment(paymentId: string, ip?: string | null) {
     const cleanBaseDesc = (payment.product_name || payment.description || "Plano").split(" · ")[0];
 
     try {
-      await supabaseAdmin
+      const { data: fxUpdated } = await supabaseAdmin
         .from("payments")
         .update({
           amount_cents: grossBrlCents,
+          currency: "BRL",
           description: `${cleanBaseDesc} · ${origFormatted} → Líq. R$ ${estNetStr}`,
         })
-        .eq("id", payment.id);
+        .eq("id", payment.id)
+        .eq("status", "pending")
+        .neq("currency", "BRL")
+        .select("id")
+        .maybeSingle();
+
+      // Se outra chamada concorrente já converteu para BRL, re-lê o valor convertido
+      if (!fxUpdated) {
+        const { data: latestPay } = await supabaseAdmin
+          .from("payments")
+          .select("amount_cents,status")
+          .eq("id", payment.id)
+          .maybeSingle();
+        if (latestPay?.status === "approved") {
+          return { ok: true, message: "Pagamento já processado", duplicate: true } as const;
+        }
+        if (latestPay?.amount_cents) {
+          grossBrlCents = Number(latestPay.amount_cents);
+        }
+      }
     } catch (convErr) {
       console.warn("[approvePayment-fx-update-warn]", convErr);
     }

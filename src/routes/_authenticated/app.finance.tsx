@@ -37,7 +37,7 @@ export const Route = createFileRoute("/_authenticated/app/finance")({
         content: "Carteira interna, cobranças PIX, extrato financeiro e saques dos seus bots.",
       },
       { property: "og:title", content: "Financeiro | CASH BOT" },
-      { property: "og:description", content: "Carteira, extrato e saques da sua gateway nativa CASH BOT." },
+      { property: "og:description", content: "Carteira, extrato e saques da sua conta CashX." },
     ],
   }),
   component: FinancePage,
@@ -63,23 +63,45 @@ function FinancePage() {
   const { data, isLoading } = useQuery({
     queryKey: ["finance"],
     queryFn: async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      const uid = userData.user?.id;
       const since = new Date(Date.now() - 29 * 86400000);
       since.setHours(0, 0, 0, 0);
+      if (!uid) {
+        return {
+          wallet: {
+            available_cents: 0,
+            pending_cents: 0,
+            blocked_cents: 0,
+            total_received_cents: 0,
+            total_withdrawn_cents: 0,
+            total_fees_cents: 0,
+          } as Wallet,
+          ledger: [],
+          charges: [],
+          withdrawals: [],
+          settings: await getFinanceFees(),
+          since: since.toISOString(),
+        };
+      }
       const [wallet, ledger, charges, withdrawals, settings] = await Promise.all([
-        supabase.from("wallets").select("*").maybeSingle(),
+        supabase.from("wallets").select("*").eq("user_id", uid).maybeSingle(),
         supabase
           .from("ledger_entries")
           .select("id,type,status,amount_cents,fee_cents,net_cents,description,created_at")
+          .eq("user_id", uid)
           .order("created_at", { ascending: false })
           .limit(200),
         supabase
           .from("payments")
           .select("id,amount_cents,fee_cents,net_cents,currency,status,description,product_name,pix_code,expires_at,created_at,paid_at")
+          .eq("user_id", uid)
           .order("created_at", { ascending: false })
           .limit(400),
         supabase
           .from("withdrawals")
           .select("id,amount_cents,fee_cents,net_cents,status,pix_key,pix_key_type,rejection_reason,created_at")
+          .eq("user_id", uid)
           .order("created_at", { ascending: false })
           .limit(50),
         getFinanceFees(),
@@ -177,7 +199,7 @@ function FinancePage() {
         description="Sua carteira interna, saldo, recebimentos PIX e solicitação de saques."
       />
 
-      {/* Banner Gateway Nativa Ativa */}
+      {/* Banner CashX Pay Ativo */}
       <div className="rounded-2xl border border-cyan-500/30 bg-gradient-to-r from-cyan-950/40 via-blue-950/30 to-black p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">
         <div className="flex items-center gap-3">
           <span className="flex size-10 items-center justify-center rounded-xl bg-cyan-500/20 text-cyan-400 border border-cyan-500/40">
@@ -185,7 +207,7 @@ function FinancePage() {
           </span>
           <div>
             <div className="flex flex-wrap items-center gap-2">
-              <h3 className="font-bold text-white text-sm">Gateway Nativa CASH BOT — PIX & Pagamentos Internacionais</h3>
+              <h3 className="font-bold text-white text-sm">CashX Pay — PIX & Pagamentos Internacionais</h3>
               <Badge className="bg-emerald-500/20 text-emerald-400 border border-emerald-500/30 text-[10px]">
                 Ativa e Conectada
               </Badge>
@@ -668,8 +690,7 @@ function PixCard({ charge }: { charge: Charge }) {
       <div className="panel space-y-2 border-destructive/40 p-5">
         <p className="font-display text-lg font-bold text-destructive">BR Code inválido</p>
         <p className="text-sm text-muted-foreground">
-          Esta cobrança não gerou um código PIX válido e seria recusada pelo banco. Revise a chave PIX do gateway e
-          gere a cobrança novamente.
+          Esta cobrança não gerou um código PIX válido e seria recusada pelo banco. Tente gerar a cobrança novamente.
         </p>
         <ul className="list-inside list-disc text-xs text-destructive">
           {check.errors.map((e: string) => (

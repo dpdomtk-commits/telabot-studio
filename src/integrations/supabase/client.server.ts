@@ -49,9 +49,6 @@ function createSupabaseFetch(supabaseKey: string): typeof fetch {
       if (headers.get('Authorization') === `Bearer ${supabaseKey}`) {
         headers.delete('Authorization');
       }
-      if (supabaseKey.startsWith('sb_publishable_') && !headers.get('Authorization') && latestServerUserJwt) {
-        headers.set('Authorization', `Bearer ${latestServerUserJwt}`);
-      }
     }
 
     headers.set('apikey', supabaseKey);

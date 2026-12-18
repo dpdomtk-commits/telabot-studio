@@ -290,16 +290,23 @@ export function AdvancedFlowEditorPage() {
       }).catch(() => undefined);
 
       if (selectedBotId) {
-        await fetch("/api/push-subscribe", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({
-            action: "invalidate_bot_cache",
-            botId: selectedBotId,
-            flowId,
-            simpleConfig: normalizedConfig,
-          }),
-        }).catch(() => undefined);
+        const { data: sessData } = await supabase.auth.getSession();
+        const accessToken = sessData.session?.access_token;
+        if (accessToken) {
+          await fetch("/api/push-subscribe", {
+            method: "POST",
+            headers: {
+              "Content-Type": "application/json",
+              Authorization: `Bearer ${accessToken}`,
+            },
+            body: JSON.stringify({
+              action: "invalidate_bot_cache",
+              botId: selectedBotId,
+              flowId,
+              simpleConfig: normalizedConfig,
+            }),
+          }).catch(() => undefined);
+        }
       }
 
       // 4. Compila nós e conexões reais em bloco protegido para nunca impedir o salvamento
@@ -1421,11 +1428,11 @@ export function AdvancedFlowEditorPage() {
                           />
                         </div>
 
-                        {/* Moedas Internacionais & Configuração Stripe */}
+                        {/* Moedas Internacionais & Pagamento CashX */}
                         <div className="rounded-xl border border-white/10 bg-black/40 p-4 space-y-3">
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-bold text-white flex items-center gap-1.5">
-                              <Globe className="size-3.5 text-cyan-400" /> Preços Internacionais & Stripe (Cartão)
+                              <Globe className="size-3.5 text-cyan-400" /> Preços Internacionais & Cartão (CashX)
                             </span>
                             <Badge variant="outline" className="text-[10px] border-cyan-500/30 text-cyan-400">
                               USD • EUR • GBP
@@ -1530,7 +1537,7 @@ export function AdvancedFlowEditorPage() {
 
                           <div className="grid gap-3 sm:grid-cols-2 pt-1 border-t border-white/5">
                             <div>
-                              <Label className="text-[11px] text-zinc-400">Tipo de Cobrança Stripe</Label>
+                              <Label className="text-[11px] text-zinc-400">Tipo de Cobrança Internacional</Label>
                               <select
                                 value={plan.stripeMode || "payment"}
                                 onChange={(e) => {
@@ -1543,16 +1550,16 @@ export function AdvancedFlowEditorPage() {
                                 }}
                                 className="w-full h-8 rounded-lg border border-white/10 bg-black/60 px-2.5 text-xs text-white"
                               >
-                                <option value="payment">💳 Pagamento Único (Checkout)</option>
+                                <option value="payment">💳 Pagamento Único (Checkout CashX)</option>
                                 <option value="subscription">🔄 Assinatura Recorrente</option>
                               </select>
                             </div>
                             <div>
                               <Label className="text-[11px] text-zinc-400">
-                                Price ID Stripe <span className="text-[10px] text-zinc-500">(Opcional)</span>
+                                ID de Preço Personalizado <span className="text-[10px] text-zinc-500">(Opcional)</span>
                               </Label>
                               <Input
-                                placeholder="price_1N... (automático se vazio)"
+                                placeholder="Automático pela CashX se vazio"
                                 value={plan.stripePriceId || ""}
                                 className="bg-black/60 border-white/10 text-white text-xs h-8 font-mono"
                                 onChange={(e) => {
@@ -1569,7 +1576,7 @@ export function AdvancedFlowEditorPage() {
                     );
                   })}
 
-                  {/* Entrega Padrão (Fallback) — Estilo SharkBot */}
+                  {/* Entrega Padrão (Fallback) */}
                   <div className="p-5 rounded-2xl border border-emerald-500/25 bg-emerald-950/10 space-y-3">
                     <div className="flex items-center justify-between">
                       <div>
@@ -1577,7 +1584,7 @@ export function AdvancedFlowEditorPage() {
                           <CheckCircle2 className="size-4 text-emerald-400" /> Entrega Padrão do Fluxo (Fallback)
                         </h3>
                         <p className="text-xs text-zinc-400">
-                          Enviada automaticamente no Telegram após a aprovação do PIX ou Cartão Stripe.
+                          Enviada automaticamente no Telegram após a aprovação do PIX ou Cartão na CashX.
                         </p>
                       </div>
                       <Badge variant="outline" className="border-emerald-500/30 text-emerald-300 text-[10px]">
@@ -4242,7 +4249,7 @@ export function AdvancedFlowEditorPage() {
                 ) : (
                   <div className="space-y-4">
                     <div className="rounded-xl border border-emerald-500/25 bg-emerald-950/15 p-4 text-xs text-emerald-200">
-                      Assim que a OmegaPay ou Stripe aprovar a venda, o lead recebe a entrega automática e o botão de acesso ao canal/grupo VIP.
+                      Assim que a CashX aprovar a venda, o lead recebe a entrega automática e o botão de acesso ao canal/grupo VIP.
                     </div>
                     <div className="space-y-2">
                       <Label className="text-xs">Mensagem de Entrega / Acesso Liberado</Label>
@@ -4330,7 +4337,7 @@ export function AdvancedFlowEditorPage() {
                             📋 Código PIX Copia e Cola (Mensagem Isolada):
                           </p>
                           <div className="p-2 rounded bg-black/60 font-mono text-[10px] break-all border border-white/10 text-cyan-200 select-all">
-                            00020126580014br.gov.bcb.pix0136ebqpealelsdxzvsxbeej5204000053039865802BR...
+                            00020126580014br.gov.bcb.pix0136cashx-pix-instantaneo-exemplo5204000053039865802BR...
                           </div>
                         </div>
                       )}

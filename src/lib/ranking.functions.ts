@@ -1,6 +1,5 @@
 import { createServerFn } from "@tanstack/react-start";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
-import { supabaseAdmin } from "@/integrations/supabase/client.server";
 
 export interface GlobalTopPlayer {
   id: string;
@@ -39,6 +38,7 @@ function getBadgeForRevenue(rev: number): { badge: string; avatar: string } {
 export const getGlobalRanking = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<GlobalRankingResult> => {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     // 1. Busca todos os pagamentos aprovados da plataforma inteira
     const { data: approvedPayments, error: payError } = await supabaseAdmin
       .from("payments")
@@ -86,7 +86,7 @@ export const getGlobalRanking = createServerFn({ method: "GET" })
       .map(([userId, totalCents]) => {
         const prof = profilesMap.get(userId);
         const totalReais = totalCents / 100;
-        const name = prof?.full_name?.trim() || prof?.email?.split("@")[0] || `Vendedor #${userId.slice(0, 4)}`;
+        const name = prof?.full_name?.trim() || `Operador #${userId.slice(0, 4).toUpperCase()}`;
         const { badge, avatar } = getBadgeForRevenue(totalReais);
 
         return {
@@ -101,11 +101,11 @@ export const getGlobalRanking = createServerFn({ method: "GET" })
       })
       .sort((a, b) => b.revenueRaw - a.revenueRaw);
 
-    // Formata o ranking com posições (#1, #2, etc.)
+    // Formata o ranking com posições (#1, #2, etc.) sem expor UUIDs reais de terceiros
     let currentUserRank: number | null = null;
     let currentUserRevenue = 0;
 
-    const ranking: GlobalTopPlayer[] = sortedUsers.map((item, index) => {
+    const allRanked: GlobalTopPlayer[] = sortedUsers.map((item, index) => {
       const pos = index + 1;
       if (item.isCurrentUser) {
         currentUserRank = pos;
@@ -120,7 +120,7 @@ export const getGlobalRanking = createServerFn({ method: "GET" })
       }
 
       return {
-        id: item.id,
+        id: item.isCurrentUser ? "me" : `rank-${pos}`,
         rank: `#${pos}`,
         position: pos,
         name: item.name,
@@ -134,9 +134,9 @@ export const getGlobalRanking = createServerFn({ method: "GET" })
     });
 
     return {
-      ranking,
+      ranking: allRanked.slice(0, 25),
       currentUserRank,
       currentUserRevenue,
-      totalSellers: ranking.length,
+      totalSellers: allRanked.length,
     };
   });

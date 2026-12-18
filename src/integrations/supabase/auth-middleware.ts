@@ -88,23 +88,17 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
     );
 
     let claims: Record<string, any> | null = null;
-    try {
-      const payloadSegment = token.split('.')[1];
-      if (payloadSegment) {
-        const parsed = JSON.parse(Buffer.from(payloadSegment, 'base64url').toString('utf8')) as Record<string, any>;
-        const expOk = typeof parsed?.['exp'] !== 'number' || parsed['exp'] * 1000 > Date.now() - 30_000;
-        if (parsed?.['sub'] && expOk) {
-          claims = parsed;
-        }
-      }
-    } catch {
-      claims = null;
-    }
-
-    if (!claims?.['sub']) {
+    const { data: userData, error: userError } = await supabase.auth.getUser(token);
+    if (!userError && userData?.user?.id) {
+      claims = {
+        sub: userData.user.id,
+        email: userData.user.email,
+        role: userData.user.role,
+      };
+    } else {
       const { data, error } = await supabase.auth.getClaims(token);
-      if (error || !data?.claims) {
-        throw new Error('Unauthorized: Invalid token');
+      if (error || !data?.claims?.['sub']) {
+        throw new Error('Unauthorized: Invalid or expired token');
       }
       claims = data.claims as Record<string, any>;
     }
@@ -114,8 +108,6 @@ export const requireSupabaseAuth = createMiddleware({ type: 'function' }).server
     }
 
     const userId = String(claims['sub']);
-    const { registerServerUserToken } = await import('./client.server');
-    registerServerUserToken(userId, token);
 
     return next({
       context: {

@@ -67,7 +67,8 @@ type AuthView = "tabs" | "confirm_email" | "forgot_password" | "forgot_sent" | "
 function AuthPage() {
   const navigate = useNavigate();
   const search = useSearch({ from: "/auth" });
-  const dest = search.redirect ?? "/app/dashboard";
+  const rawRedirect = search.redirect ?? "/app/dashboard";
+  const dest = rawRedirect.startsWith("/") && !rawRedirect.startsWith("//") ? rawRedirect : "/app/dashboard";
 
   const [view, setView] = useState<AuthView>(() => {
     if (search.mode === "reset") return "reset_password";

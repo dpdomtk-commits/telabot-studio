@@ -5,6 +5,7 @@ import { toast } from "sonner";
 import { Download } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { updatePaymentStatus } from "@/lib/bot.functions";
+import { useIsAdmin } from "@/routes/_authenticated/app";
 import { PageHeader, EmptyState } from "@/components/app/PageHeader";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -61,13 +62,18 @@ const badgeVariant: Record<PaymentStatus, "default" | "secondary" | "destructive
 function PaymentsPage() {
   const qc = useQueryClient();
   const [status, setStatus] = useState("all");
+  const { data: isAdmin } = useIsAdmin();
 
   const { data: payments, isLoading } = useQuery({
     queryKey: ["payments", status],
     queryFn: async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      const uid = userData.user?.id;
+      if (!uid) return [] as Payment[];
       let q = supabase
         .from("payments")
         .select("id,amount_cents,net_cents,currency,method,status,description,created_at,paid_at,leads(name,telegram_username)")
+        .eq("user_id", uid)
         .order("created_at", { ascending: false })
         .limit(200);
       if (status !== "all") q = q.eq("status", status as PaymentStatus);
@@ -102,7 +108,7 @@ function PaymentsPage() {
     <div>
       <PageHeader
         title="Pagamentos"
-        description="Confirme o PIX manualmente para liberar a entrega automática do produto."
+        description="Acompanhe em tempo real todas as vendas PIX e internacionais processadas pela CashX."
         action={
           <Button
             variant="secondary"
@@ -221,24 +227,30 @@ function PaymentsPage() {
                   <TableCell className="text-muted-foreground">{formatDate(p.created_at)}</TableCell>
                   <TableCell className="text-muted-foreground">{formatDate(p.paid_at)}</TableCell>
                   <TableCell className="text-right">
-                    <Select
-                      value={p.status}
-                      onValueChange={(v) =>
-                        changeStatus.mutate({ paymentId: p.id, status: v as PaymentStatus })
-                      }
-                      disabled={changeStatus.isPending}
-                    >
-                      <SelectTrigger className="ml-auto w-36">
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        {Object.entries(paymentStatusLabels).map(([v, l]) => (
-                          <SelectItem key={v} value={v}>
-                            {l}
-                          </SelectItem>
-                        ))}
-                      </SelectContent>
-                    </Select>
+                    {isAdmin ? (
+                      <Select
+                        value={p.status}
+                        onValueChange={(v) =>
+                          changeStatus.mutate({ paymentId: p.id, status: v as PaymentStatus })
+                        }
+                        disabled={changeStatus.isPending}
+                      >
+                        <SelectTrigger className="ml-auto w-36">
+                          <SelectValue />
+                        </SelectTrigger>
+                        <SelectContent>
+                          {Object.entries(paymentStatusLabels).map(([v, l]) => (
+                            <SelectItem key={v} value={v}>
+                              {l}
+                            </SelectItem>
+                          ))}
+                        </SelectContent>
+                      </Select>
+                    ) : (
+                      <span className="text-xs text-zinc-500">
+                        {p.status === "approved" ? "Confirmado CashX" : "Automático"}
+                      </span>
+                    )}
                   </TableCell>
                 </TableRow>
               ))}

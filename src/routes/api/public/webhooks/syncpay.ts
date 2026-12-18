@@ -1,12 +1,6 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { z } from "zod";
 
-/**
- * Webhook da SyncPay (cash-in).
- * Segurança: token secreto obrigatório (query `?token=` ou header Authorization),
- * idempotência por evento e proteção contra crédito duplicado no banco.
- */
-
 const payloadSchema = z.object({
   data: z.object({
     id: z.string().min(6).max(120),
@@ -32,7 +26,7 @@ export const Route = createFileRoute("/api/public/webhooks/syncpay")({
       POST: async ({ request }) => {
         const { syncpayWebhookTokenMatches } = await import("@/lib/payments/syncpay.server");
 
-        const url = new URL(request.url);
+        const url = new URL(request.url, "https://www.botcashx.online");
         const headerToken = (request.headers.get("authorization") ?? "").replace(/^Bearer\s+/i, "").trim();
         const token = url.searchParams.get("token") ?? headerToken;
         if (!syncpayWebhookTokenMatches(token)) {
@@ -47,25 +41,26 @@ export const Route = createFileRoute("/api/public/webhooks/syncpay")({
           return new Response("Invalid payload", { status: 422 });
         }
 
-        const eventType = request.headers.get("event") ?? `cashin.${parsed.data.status}`;
+        const rawEvent = request.headers.get("event") ?? "cashin";
         const mapped = statusFor(parsed.data.status);
+        const eventType = `${rawEvent}:${mapped}`;
 
         const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 
-        // Idempotência: o mesmo evento nunca é processado duas vezes.
+        // Idempotência diferenciada por status final (pending não bloqueia approved)
         const { error: dedupeError } = await supabaseAdmin.from("webhook_events").insert({
           provider: "syncpay",
           event_id: parsed.data.id,
           event_type: eventType,
           payload: JSON.parse(raw) as never,
         });
-        if (dedupeError) {
+        if (dedupeError?.code === "23505") {
           return Response.json({ ok: true, duplicate: true });
         }
 
         const { data: payment } = await supabaseAdmin
           .from("payments")
-          .select("id,user_id,status")
+          .select("id,user_id,lead_id,status")
           .eq("external_id", parsed.data.id)
           .maybeSingle();
 
@@ -87,6 +82,10 @@ export const Route = createFileRoute("/api/public/webhooks/syncpay")({
         if (mapped === "approved") {
           const { approvePayment } = await import("@/lib/finance.server");
           await approvePayment(payment.id, ip);
+          try {
+            const { cancelPendingDownsells } = await import("@/lib/downsell.server");
+            await cancelPendingDownsells({ leadId: payment.lead_id || undefined, orderId: payment.id });
+          } catch {}
         } else if (mapped !== "pending" && payment.status !== "approved") {
           await supabaseAdmin.from("payments").update({ status: mapped }).eq("id", payment.id);
         }
@@ -98,28 +97,10 @@ export const Route = createFileRoute("/api/public/webhooks/syncpay")({
           .eq("event_id", parsed.data.id)
           .eq("event_type", eventType);
 
-        // Processa downsells agendados em background
-        import("@/lib/downsell.server").then(({ processScheduledDownsells }) => {
-          processScheduledDownsells();
-        }).catch(() => undefined);
-
         return Response.json({ ok: true, status: mapped });
       },
       GET: async () => {
-        try {
-          const { processScheduledDownsells } = await import("@/lib/downsell.server");
-          const stats = await processScheduledDownsells();
-          return Response.json({
-            ok: true,
-            provider: "syncpay",
-            cron: "executed",
-            timestamp: new Date().toISOString(),
-            stats,
-          });
-        } catch (e: any) {
-          console.warn("[syncpay-cron-error]", e);
-          return Response.json({ ok: true, provider: "syncpay", error: e?.message });
-        }
+        return Response.json({ ok: true, status: "ready" });
       },
     },
   },

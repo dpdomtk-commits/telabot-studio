@@ -1,15 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 /**
- * Webhook oficial da Whop (https://telabot-studio.vercel.app/api/public/webhooks/whop).
- * Recebe eventos internacionais da Whop (payment.succeeded, membership.went_valid, etc.),
- * valida a assinatura Standard Webhooks quando configurada e libera o acesso VIP no Telegram.
+ * Webhook internacional (https://www.botcashx.online/api/public/webhooks/whop).
+ * Valida assinatura Standard Webhooks, garante idempotência e libera acesso VIP no Telegram.
  */
 export const Route = createFileRoute("/api/public/webhooks/whop")({
   server: {
     handlers: {
       GET: async () => {
-        return Response.json({ ok: true, provider: "whop", status: "ready" });
+        return Response.json({ ok: true, status: "ready" });
       },
       POST: async ({ request }) => {
         try {
@@ -39,7 +38,7 @@ export const Route = createFileRoute("/api/public/webhooks/whop")({
             body?.metadata ||
             {};
 
-          // Valida assinatura Standard Webhooks se houver webhookSecret configurado
+          // Validação obrigatória da assinatura quando o segredo estiver configurado
           let webhookSecret = (process.env.WHOP_WEBHOOK_SECRET || "").trim();
           const metaUserId = typeof metadata?.user_id === "string" ? metadata.user_id : undefined;
           if (!webhookSecret && metaUserId) {
@@ -47,10 +46,11 @@ export const Route = createFileRoute("/api/public/webhooks/whop")({
             if (creds?.webhookSecret) webhookSecret = creds.webhookSecret;
           }
 
-          if (webhookSecret && request.headers.get("webhook-signature")) {
-            const valid = verifyWhopWebhookSignature(raw, request.headers, webhookSecret);
+          if (webhookSecret) {
+            const hasSig = Boolean(request.headers.get("webhook-signature"));
+            const valid = hasSig && verifyWhopWebhookSignature(raw, request.headers, webhookSecret);
             if (!valid) {
-              console.warn("[whop-webhook-invalid-signature]", { eventType, id: body?.id });
+              console.warn("[intl-webhook-invalid-signature]", { eventType, id: body?.id, hasSig });
               return Response.json({ ok: false, error: "Invalid signature" }, { status: 401 });
             }
           }
@@ -65,24 +65,17 @@ export const Route = createFileRoute("/api/public/webhooks/whop")({
           const status = String(data?.status || "").toLowerCase();
           const substatus = String(data?.substatus || "").toLowerCase();
 
-          console.log("[whop-webhook-received]", {
-            eventType,
-            externalId,
-            status,
-            substatus,
-            paymentId: metadata?.payment_id,
-          });
-
-          // Registra evento para auditoria e idempotência
+          // Idempotência real em webhook_events
           if (externalId) {
-            try {
-              await supabaseAdmin.from("webhook_events").insert({
-                provider: "whop",
-                event_id: `${externalId}_${eventType || status || "event"}`,
-                event_type: eventType || status || "payment.succeeded",
-                payload: body as never,
-              });
-            } catch {}
+            const { error: dedupeErr } = await supabaseAdmin.from("webhook_events").insert({
+              provider: "whop",
+              event_id: `${externalId}_${eventType || status || "event"}`,
+              event_type: eventType || status || "payment.succeeded",
+              payload: body as never,
+            });
+            if (dedupeErr?.code === "23505") {
+              return Response.json({ ok: true, duplicate: true });
+            }
           }
 
           const isPaid =
@@ -103,22 +96,28 @@ export const Route = createFileRoute("/api/public/webhooks/whop")({
                   ? metadata.order_id
                   : undefined;
 
-            // Fallback 1: busca pelo external_id na tabela payments
+            let leadId: string | undefined =
+              typeof metadata?.lead_id === "string" && metadata.lead_id
+                ? metadata.lead_id
+                : undefined;
+
             if (!paymentId && externalId) {
               const { data: byExt } = await supabaseAdmin
                 .from("payments")
-                .select("id")
+                .select("id,lead_id")
                 .eq("external_id", externalId)
                 .maybeSingle();
-              if (byExt?.id) paymentId = byExt.id;
+              if (byExt?.id) {
+                paymentId = byExt.id;
+                if (!leadId && byExt.lead_id) leadId = byExt.lead_id;
+              }
             }
 
-            // Fallback 2: busca último pedido pendente do lead_id informado no metadata
-            if (!paymentId && typeof metadata?.lead_id === "string" && metadata.lead_id) {
+            if (!paymentId && leadId) {
               const { data: byLead } = await supabaseAdmin
                 .from("payments")
                 .select("id")
-                .eq("lead_id", metadata.lead_id)
+                .eq("lead_id", leadId)
                 .eq("status", "pending")
                 .order("created_at", { ascending: false })
                 .limit(1)
@@ -127,23 +126,32 @@ export const Route = createFileRoute("/api/public/webhooks/whop")({
             }
 
             if (paymentId) {
+              if (!leadId) {
+                const { data: pRow } = await supabaseAdmin
+                  .from("payments")
+                  .select("lead_id")
+                  .eq("id", paymentId)
+                  .maybeSingle();
+                if (pRow?.lead_id) leadId = pRow.lead_id;
+              }
+
               const result = await approvePayment(paymentId);
-              console.log("[whop-payment-approved]", { paymentId, result });
+              console.log("[intl-payment-approved]", { paymentId, result });
 
               try {
                 const { cancelPendingDownsells } = await import("@/lib/downsell.server");
-                await cancelPendingDownsells({ orderId: paymentId });
+                await cancelPendingDownsells({ leadId, orderId: paymentId });
               } catch {}
             } else {
-              console.warn("[whop-no-payment-id-found]", { externalId, metadata });
+              console.warn("[intl-no-payment-id-found]", { externalId });
             }
           }
 
           return Response.json({ ok: true, received: true });
         } catch (err: any) {
-          console.error("[whop-webhook-error]", err);
+          console.error("[intl-webhook-error]", err);
           return Response.json(
-            { ok: false, error: err?.message || "Internal Whop webhook error" },
+            { ok: false, error: "Internal webhook error" },
             { status: 500 },
           );
         }

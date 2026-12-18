@@ -7,7 +7,7 @@ import {
   Users,
   CreditCard,
   Wallet,
-  Network,
+  Link2,
   Settings,
   Clock,
   ShieldCheck,
@@ -38,6 +38,7 @@ type SidebarNavItem = {
     | "/app/flows"
     | "/app/leads"
     | "/app/remarketing"
+    | "/app/redirects"
     | "/app/settings";
   icon: typeof LayoutDashboard;
   badge?: string;
@@ -62,8 +63,18 @@ const automationItems: readonly SidebarNavItem[] = [
   },
 ];
 
+const toolsItems: readonly SidebarNavItem[] = [
+  {
+    title: "CashLinks",
+    subtitle: "Gerador de links e slugs",
+    url: "/app/redirects",
+    icon: Link2,
+    badge: "PRO",
+  },
+];
+
 const systemItems: readonly SidebarNavItem[] = [
-  { title: "Configurações", subtitle: "Conta e integrações", url: "/app/settings", icon: Settings },
+  { title: "Configurações", subtitle: "Conta e preferências", url: "/app/settings", icon: Settings },
 ];
 
 export function AppSidebar({ isAdmin }: { isAdmin: boolean }) {
@@ -139,6 +150,7 @@ export function AppSidebar({ isAdmin }: { isAdmin: boolean }) {
       <SidebarContent>
         {renderGroup("Principal", principalItems)}
         {renderGroup("Automações", automationItems)}
+        {renderGroup("Ferramentas", toolsItems)}
         {renderGroup("Sistema", systemItems)}
 
         {isAdmin && (

@@ -390,24 +390,50 @@ export async function cancelPendingDownsells(params: {
   orderId?: string;
 }): Promise<number> {
   try {
-    const { data: pendingRows } = await supabaseAdmin
-      .from("activity_logs")
-      .select("id,metadata")
-      .eq("entity", "scheduled_downsell")
-      .eq("action", "pending")
-      .limit(100);
+    const queries: Array<PromiseLike<{ data: any[] | null }>> = [];
+    if (params.leadId) {
+      queries.push(
+        supabaseAdmin
+          .from("activity_logs")
+          .select("id,metadata")
+          .eq("entity", "scheduled_downsell")
+          .eq("action", "pending")
+          .filter("metadata->>lead_id", "eq", params.leadId)
+          .limit(200),
+      );
+    }
+    if (params.orderId) {
+      queries.push(
+        supabaseAdmin
+          .from("activity_logs")
+          .select("id,metadata")
+          .eq("entity", "scheduled_downsell")
+          .eq("action", "pending")
+          .filter("metadata->>order_id", "eq", params.orderId)
+          .limit(200),
+      );
+    }
+    if (queries.length === 0) return 0;
 
-    if (!pendingRows || pendingRows.length === 0) return 0;
+    const results = await Promise.all(queries);
+    const seenIds = new Set<string>();
+    const pendingRows: Array<{ id: string; metadata: any }> = [];
+    for (const r of results) {
+      for (const row of r.data ?? []) {
+        if (!seenIds.has(row.id)) {
+          seenIds.add(row.id);
+          pendingRows.push(row);
+        }
+      }
+    }
+    if (pendingRows.length === 0) return 0;
 
     let cancelledCount = 0;
     const nowIso = new Date().toISOString();
 
-    for (const row of pendingRows) {
-      const meta = (row.metadata as unknown as DownsellItem) || {};
-      const matchLead = meta.lead_id === params.leadId;
-      const matchOrder = params.orderId && meta.order_id === params.orderId;
-
-      if (matchLead || matchOrder) {
+    await Promise.allSettled(
+      pendingRows.map(async (row) => {
+        const meta = (row.metadata as unknown as DownsellItem) || {};
         await supabaseAdmin
           .from("activity_logs")
           .update({
@@ -420,13 +446,12 @@ export async function cancelPendingDownsells(params: {
             },
           })
           .eq("id", row.id);
-
         cancelledCount++;
-      }
-    }
+      }),
+    );
 
     if (cancelledCount > 0) {
-      console.log(`[downsell] ${cancelledCount} downsell(s) cancelado(s) para lead ${params.leadId} (pagamento confirmado).`);
+      console.log(`[downsell] ${cancelledCount} downsell(s) cancelado(s) para lead ${params.leadId || params.orderId}.`);
     }
 
     return cancelledCount;
@@ -437,8 +462,8 @@ export async function cancelPendingDownsells(params: {
 }
 
 /**
- * WORKER / CRON: Processa e dispara os downsells com status = 'pending'
- * e scheduled_for <= NOW(), respeitando o idioma do lead e cancelando
+ * WORKER / CRON: Processa e dispara os downsells e upsells com status = 'pending'
+ * e scheduled_for <= NOW(), respeitando o idioma/moeda do lead e cancelando
  * automaticamente se o lead já tiver pago.
  */
 export async function processScheduledDownsells(): Promise<{
@@ -449,36 +474,67 @@ export async function processScheduledDownsells(): Promise<{
 }> {
   const result = { processed: 0, sent: 0, cancelled: 0, errors: 0 };
   const now = new Date();
+  const nowIso = now.toISOString();
 
   try {
-    // Failsafe: Libera registros travados em 'processing' há mais de 10 minutos
+    // Failsafe baseado em claimed_at (NUNCA created_at) para destravar registros presos >10min em 'processing'
     const tenMinAgo = new Date(now.getTime() - 10 * 60 * 1000).toISOString();
     await supabaseAdmin
       .from("activity_logs")
       .update({ action: "pending" })
       .in("entity", ["scheduled_downsell", "scheduled_upsell"])
       .eq("action", "processing")
-      .lt("created_at", tenMinAgo);
+      .filter("metadata->>claimed_at", "lt", tenMinAgo);
 
-    // Busca até 50 itens pendentes (Downsells e Upsells agendados)
+    // Filtra diretamente no SQL apenas itens vencidos (scheduled_for <= nowIso) — elimina starvation!
     const { data: pendingRows, error } = await supabaseAdmin
       .from("activity_logs")
       .select("id,user_id,entity,metadata")
       .in("entity", ["scheduled_downsell", "scheduled_upsell"])
       .eq("action", "pending")
+      .filter("metadata->>scheduled_for", "lte", nowIso)
       .order("created_at", { ascending: true })
-      .limit(50);
+      .limit(30);
 
     if (error || !pendingRows || pendingRows.length === 0) {
       return result;
     }
+
+    // Batch-load de bots e flows para eliminar N+1 em picos de tráfego
+    const uniqueBotIds = Array.from(
+      new Set(
+        pendingRows
+          .map((r) => ((r.metadata as any)?.bot_id ? String((r.metadata as any).bot_id) : ""))
+          .filter(Boolean),
+      ),
+    );
+    const uniqueFlowIds = Array.from(
+      new Set(
+        pendingRows
+          .map((r) => ((r.metadata as any)?.flow_id ? String((r.metadata as any).flow_id) : ""))
+          .filter(Boolean),
+      ),
+    );
+
+    const [botsRes, flowsRes] = await Promise.all([
+      uniqueBotIds.length > 0
+        ? supabaseAdmin.from("bots").select("id,token,status").in("id", uniqueBotIds)
+        : Promise.resolve({ data: [] as any[] }),
+      uniqueFlowIds.length > 0
+        ? supabaseAdmin.from("flows").select("id,simple_config").in("id", uniqueFlowIds)
+        : Promise.resolve({ data: [] as any[] }),
+    ]);
+
+    const botMap = new Map<string, { id: string; token: string; status: string }>(
+      (botsRes.data ?? []).map((b: any) => [b.id, b]),
+    );
+    const flowMap = new Map<string, any>((flowsRes.data ?? []).map((f: any) => [f.id, f]));
 
     for (const row of pendingRows) {
       const item = (row.metadata as unknown as DownsellItem) || {};
       if (!item.scheduled_for) continue;
 
       const scheduledTime = new Date(item.scheduled_for);
-      // Se ainda não chegou o horário agendado, pula
       if (scheduledTime > now) continue;
 
       // Trava atômica (claim) para garantir concorrência segura e evitar duplicidade de disparos
@@ -489,7 +545,7 @@ export async function processScheduledDownsells(): Promise<{
           metadata: {
             ...item,
             status: "processing",
-            claimed_at: now.toISOString(),
+            claimed_at: nowIso,
           },
         })
         .eq("id", row.id)
@@ -497,7 +553,6 @@ export async function processScheduledDownsells(): Promise<{
         .select("id");
 
       if (!claimed || claimed.length === 0) {
-        // Outro worker concorrente já capturou este registro
         continue;
       }
 
@@ -524,31 +579,37 @@ export async function processScheduledDownsells(): Promise<{
                 metadata: {
                   ...item,
                   status: "cancelled",
-                  cancelled_at: now.toISOString(),
+                  cancelled_at: nowIso,
                   cancellation_reason: "lead_already_paid",
                 },
               })
               .eq("id", row.id);
 
             result.cancelled++;
-            console.log(`[downsell] Cancelado downsell ${item.id} - lead ${item.lead_id} já realizou pagamento.`);
             continue;
           }
         }
 
-        // 2. Busca o bot e token
-        const { data: bot } = await supabaseAdmin
-          .from("bots")
-          .select("id,token,status")
-          .eq("id", item.bot_id)
-          .maybeSingle();
-
-        if (!bot || !bot.token || bot.status === "paused") {
-          console.warn(`[downsell] Bot ${item.bot_id} não encontrado ou pausado. Pulando envio.`);
+        // 2. Busca o bot do mapa pré-carregado
+        const bot = botMap.get(item.bot_id);
+        if (!bot || !bot.token || bot.status === "paused" || bot.status === "inactive") {
+          await supabaseAdmin
+            .from("activity_logs")
+            .update({
+              action: "cancelled",
+              metadata: {
+                ...item,
+                status: "cancelled",
+                cancelled_at: nowIso,
+                cancellation_reason: "bot_unavailable_or_paused",
+              },
+            })
+            .eq("id", row.id);
+          result.cancelled++;
           continue;
         }
 
-        // 3. Respeita o idioma e moeda escolhidos pelo lead (busca por leadId e fallback por chat_id)
+        // 3. Respeita o idioma e moeda escolhidos pelo lead
         const prefs = await getLeadPreferences(item.lead_id, item.chat_id);
         const lang: "pt" | "en" = prefs.language === "en" ? "en" : "pt";
         const intlCurrency: "USD" | "EUR" | "GBP" =
@@ -556,11 +617,32 @@ export async function processScheduledDownsells(): Promise<{
 
         const seq = item.sequence;
         if (!seq) {
-          console.warn(`[downsell] Sequência ausente no item ${item.id}.`);
+          await supabaseAdmin
+            .from("activity_logs")
+            .update({
+              action: "cancelled",
+              metadata: { ...item, status: "cancelled", cancelled_at: nowIso, cancellation_reason: "missing_sequence" },
+            })
+            .eq("id", row.id);
+          result.cancelled++;
           continue;
         }
 
-        // 4. Monta a copy no idioma escolhido pelo lead (traduz automaticamente se o lead escolheu Inglês)
+        // Respeita filtro targetBots se configurado na sequência
+        const targetBots = (seq as any).targetBots as string[] | undefined;
+        if (Array.isArray(targetBots) && targetBots.length > 0 && !targetBots.includes(item.bot_id)) {
+          await supabaseAdmin
+            .from("activity_logs")
+            .update({
+              action: "cancelled",
+              metadata: { ...item, status: "cancelled", cancelled_at: nowIso, cancellation_reason: "bot_not_targeted" },
+            })
+            .eq("id", row.id);
+          result.cancelled++;
+          continue;
+        }
+
+        // 4. Monta a copy no idioma escolhido pelo lead
         const rawPtCopy =
           seq.message?.trim() ||
           (isUpsell
@@ -577,26 +659,21 @@ export async function processScheduledDownsells(): Promise<{
                 : "🔥 Special limited-time offer unlocked exclusively for you today!")
             : rawPtCopy;
 
+        const dbFlow = item.flow_id ? flowMap.get(item.flow_id) : null;
+        const flowCfg = dbFlow?.simple_config ? normalizeAdvancedConfig(dbFlow.simple_config as any) : null;
+
         let offerPlans = Array.isArray(seq.plans) && seq.plans.length > 0 ? seq.plans : [];
-        if (offerPlans.length === 0 && item.flow_id) {
-          const { data: dbFlow } = await supabaseAdmin
-            .from("flows")
-            .select("simple_config")
-            .eq("id", item.flow_id)
-            .maybeSingle();
-          if (dbFlow?.simple_config) {
-            const flowCfg = normalizeAdvancedConfig(dbFlow.simple_config as any);
-            offerPlans = (flowCfg.plans?.items ?? []).map((fp) => {
-              const orig = Number(fp.price) || 0;
-              return {
-                id: fp.id,
-                name: fp.name,
-                duration: fp.duration || "Vitalício",
-                originalPrice: orig,
-                discountPrice: applySequenceDiscount(orig, seq),
-              };
-            });
-          }
+        if (offerPlans.length === 0 && flowCfg) {
+          offerPlans = (flowCfg.plans?.items ?? []).map((fp) => {
+            const orig = Number(fp.price) || 0;
+            return {
+              id: fp.id,
+              name: fp.name,
+              duration: fp.duration || "Vitalício",
+              originalPrice: orig,
+              discountPrice: applySequenceDiscount(orig, seq),
+            };
+          });
         }
 
         const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
@@ -604,17 +681,33 @@ export async function processScheduledDownsells(): Promise<{
 
         for (const plan of offerPlans) {
           const brlPrice = Number(plan.discountPrice || plan.originalPrice || 0);
+          const flowPlanMatch = flowCfg?.plans?.items?.find((fp) => fp.id === plan.id);
+          let customIntl: number | undefined;
+          if (lang === "en" && flowPlanMatch) {
+            const baseCustom =
+              intlCurrency === "USD"
+                ? flowPlanMatch.priceUsd
+                : intlCurrency === "EUR"
+                  ? flowPlanMatch.priceEur
+                  : flowPlanMatch.priceGbp;
+            if (typeof baseCustom === "number" && baseCustom > 0) {
+              const origBrl = Number(plan.originalPrice || flowPlanMatch.price || brlPrice);
+              const ratio = origBrl > 0 && brlPrice > 0 ? Math.min(1, brlPrice / origBrl) : 1;
+              customIntl = Number((baseCustom * ratio).toFixed(2));
+            }
+          }
           let btnLabel: string;
           if (lang === "en") {
-            const conv = formatCurrencyPrice(brlPrice, intlCurrency);
+            const conv = formatCurrencyPrice(brlPrice, intlCurrency, customIntl);
             btnLabel = `🔥 ${plan.name} — ${conv.formatted}`;
           } else {
             btnLabel = `🔥 ${plan.name} por R$ ${brlPrice.toFixed(2).replace(".", ",")}`;
           }
+          const cbData = `${cbPrefix}:${seq.id}:${plan.id}`.slice(0, 64);
           inline_keyboard.push([
             {
               text: btnLabel,
-              callback_data: `${cbPrefix}:${seq.id}:${plan.id}`,
+              callback_data: cbData,
             },
           ]);
         }
@@ -880,7 +973,22 @@ export async function handleDownsellPurchase(params: {
     if (prefs.language === "en") {
       const intlCurr: "USD" | "EUR" | "GBP" =
         prefs.currency === "EUR" || prefs.currency === "GBP" ? prefs.currency : "USD";
-      const { orderId } = await sendCustomInternationalOfferCheckout({
+      const flowPlanMatch = cfg.plans?.items?.find((fp) => fp.id === plan.id);
+      let customIntlAmount: number | undefined;
+      if (flowPlanMatch) {
+        const baseCustom =
+          intlCurr === "USD"
+            ? flowPlanMatch.priceUsd
+            : intlCurr === "EUR"
+              ? flowPlanMatch.priceEur
+              : flowPlanMatch.priceGbp;
+        if (typeof baseCustom === "number" && baseCustom > 0) {
+          const origBrl = Number(plan.originalPrice || flowPlanMatch.price || brlAmount);
+          const ratio = origBrl > 0 && brlAmount > 0 ? Math.min(1, brlAmount / origBrl) : 1;
+          customIntlAmount = Number((baseCustom * ratio).toFixed(2));
+        }
+      }
+      await sendCustomInternationalOfferCheckout({
         userId: params.userId,
         botId: params.botId,
         token: params.token,
@@ -893,16 +1001,9 @@ export async function handleDownsellPurchase(params: {
           ? `Payment confirmed! Access your VIP content here:\n\n${customDelivery}`
           : "Payment confirmed! Your special access has been unlocked!",
         amountBrl: brlAmount,
+        customAmount: customIntlAmount,
         currency: intlCurr,
         duration: plan.duration || "Lifetime Access",
-      });
-      await schedulePixDownsells({
-        userId: params.userId,
-        botId: params.botId,
-        leadId: params.leadId,
-        chatId: params.chatId,
-        orderId,
-        flowId: flow?.id,
       });
       return;
     }
@@ -934,22 +1035,15 @@ export async function handleDownsellPurchase(params: {
       showBackToPlans: true,
       footerText: "Assim que o PIX for confirmado, seu acesso é liberado instantaneamente!",
     });
-
-    // Agenda o downsell de PIX pendente para esta cobrança
-    await schedulePixDownsells({
-      userId: params.userId,
-      botId: params.botId,
-      leadId: params.leadId,
-      chatId: params.chatId,
-      orderId: charge.id,
-      flowId: flow?.id,
-    });
   } catch (error) {
     console.error("[downsell-purchase-error]", error);
+    const prefs = await getLeadPreferences(params.leadId, params.chatId).catch(() => ({ language: "pt" }));
     await sendMessage(
       params.token,
       params.chatId,
-      "Não foi possível gerar a cobrança da oferta no momento. Por favor tente novamente em alguns instantes."
+      prefs.language === "en"
+        ? "Unable to generate the offer checkout right now. Please try again in a moment."
+        : "Não foi possível gerar a cobrança da oferta no momento. Por favor tente novamente em alguns instantes."
     );
   }
 }

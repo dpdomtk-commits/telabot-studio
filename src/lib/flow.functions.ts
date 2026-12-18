@@ -1,4 +1,5 @@
 ﻿import { createServerFn } from "@tanstack/react-start";
+import { getRequest } from "@tanstack/react-start/server";
 import { z } from "zod";
 import { requireSupabaseAuth } from "@/integrations/supabase/auth-middleware";
 
@@ -224,7 +225,18 @@ export const syncFlowConfig = createServerFn({ method: "POST" })
       return { ok: false, message: authUpd.error.message };
     }
 
-    for (const botId of targetBotIds) {
+    let ownedBots: { id: string; user_id: string; token: string; webhook_secret: string | null }[] = [];
+    if (targetBotIds.length > 0) {
+      const { data: botsData } = await context.supabase
+        .from("bots")
+        .select("id,user_id,token,webhook_secret")
+        .eq("user_id", context.userId)
+        .in("id", targetBotIds);
+      ownedBots = (botsData ?? []) as typeof ownedBots;
+    }
+
+    const validBotIds = ownedBots.map((b) => b.id);
+    for (const botId of validBotIds) {
       await Promise.allSettled([
         context.supabase
           .from("flows")
@@ -263,14 +275,10 @@ export const syncFlowConfig = createServerFn({ method: "POST" })
       );
     }
 
-    if (targetBotIds.length > 0) {
-      const { data: botsData } = await context.supabase
-        .from("bots")
-        .select("id,user_id,token,webhook_secret")
-        .in("id", targetBotIds);
-      const linkedBots = botsData ?? [];
+    if (ownedBots.length > 0) {
+      const reqHost = getRequest()?.headers.get("host") ?? "";
       await Promise.allSettled(
-        linkedBots.map(async (b: any) => {
+        ownedBots.map(async (b) => {
           if (!b?.token) return;
           primeBotDbCache({
             id: b.id,
@@ -280,6 +288,7 @@ export const syncFlowConfig = createServerFn({ method: "POST" })
             webhook_secret: b.webhook_secret ?? null,
           });
           const hookUrl = buildBotWebhookUrl({
+            host: reqHost,
             botId: b.id,
             token: b.token,
             userId: b.user_id || context.userId,

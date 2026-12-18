@@ -292,8 +292,8 @@ export const getFinanceFees = createServerFn({ method: "GET" })
       .maybeSingle();
     return {
       charge_fixed_fee_cents: data?.charge_fixed_fee_cents ?? 0,
-      charge_percent_fee: Number(data?.charge_percent_fee ?? 10),
-      withdrawal_fee_cents: data?.withdrawal_fee_cents ?? 500,
+      charge_percent_fee: Number(data?.charge_percent_fee ?? 9.9),
+      withdrawal_fee_cents: data?.withdrawal_fee_cents ?? 0,
       min_withdrawal_cents: data?.min_withdrawal_cents ?? 1000,
     };
   });

@@ -174,35 +174,26 @@ export async function subscribeDeviceToWebPush(
     let targetUserId = userId;
     const { supabase } = await import("@/integrations/supabase/client");
 
+    const { data: sessionData } = await supabase.auth.getSession();
+    const accessToken = sessionData.session?.access_token;
     if (!targetUserId) {
-      const { data } = await supabase.auth.getUser();
-      targetUserId = data.user?.id;
+      targetUserId = sessionData.session?.user?.id;
     }
     if (!targetUserId) return false;
 
-    let apiOk = false;
-    try {
-      const res = await fetch("/api/push-subscribe", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ userId: targetUserId, subscription: subJson, test }),
-      });
-      apiOk = res.ok;
-    } catch {
-      apiOk = false;
-    }
-
-    if (!apiOk) {
-      await fetch("/api/confirm-stripe-payment", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action: "push_subscribe",
-          userId: targetUserId,
-          subscription: subJson,
-          test,
-        }),
-      }).catch(() => undefined);
+    if (accessToken) {
+      try {
+        await fetch("/api/push-subscribe", {
+          method: "POST",
+          headers: {
+            "Content-Type": "application/json",
+            Authorization: `Bearer ${accessToken}`,
+          },
+          body: JSON.stringify({ subscription: subJson, test }),
+        });
+      } catch {
+        // fallback handled by activity_logs below
+      }
     }
 
     const storageKey = `cashbot_push_ep_${targetUserId}`;

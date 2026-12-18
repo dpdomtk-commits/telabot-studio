@@ -82,9 +82,21 @@ export const createRedirect = createServerFn({ method: "POST" })
       slug = `${base}-${Math.random().toString(36).slice(2, 5)}`;
     }
 
+    let validBotId: string | null = null;
+    if (data.botId) {
+      const { data: ownedBot } = await supabaseAdmin
+        .from("bots")
+        .select("id")
+        .eq("id", data.botId)
+        .eq("user_id", context.userId)
+        .maybeSingle();
+      if (!ownedBot) return { ok: false, message: "Robô inválido ou não autorizado" };
+      validBotId = ownedBot.id;
+    }
+
     const { error } = await supabaseAdmin.from("redirect_links").insert({
       user_id: context.userId,
-      bot_id: data.botId ?? null,
+      bot_id: validBotId,
       name: data.name,
       slug,
       destination: data.destination,

@@ -8,54 +8,55 @@ export const Route = createFileRoute("/api/webhook")({
         const stripe = getStripe();
         const payload = await request.text();
         const signature = request.headers.get("stripe-signature") || "";
-        let event: any;
+        const endpointSecret = (process.env.STRIPE_WEBHOOK_SECRET || "").trim();
 
-        const endpointSecret = process.env.STRIPE_WEBHOOK_SECRET;
-
-        // Tenta verificar com a chave do ambiente se fornecida
-        if (stripe && endpointSecret && endpointSecret !== "whsec_placeholder") {
-          try {
-            event = stripe.webhooks.constructEvent(payload, signature, endpointSecret);
-          } catch (err: any) {
-            console.warn("Ambiente webhook secret falhou, tentando fallback ou banco:", err.message);
-          }
+        if (!stripe || !endpointSecret || endpointSecret === "whsec_placeholder") {
+          console.error("[payment-webhook-misconfigured] STRIPE_WEBHOOK_SECRET ausente");
+          return new Response("Webhook secret not configured", { status: 500 });
         }
 
-        // Se ainda não decodificou o evento, tenta parsear o payload diretamente
-        if (!event) {
-          try {
-            event = JSON.parse(payload);
-          } catch {
-            return new Response("Invalid JSON payload", { status: 400 });
+        if (!signature) {
+          return new Response("Missing signature", { status: 400 });
+        }
+
+        let event: any;
+        try {
+          event = stripe.webhooks.constructEvent(payload, signature, endpointSecret);
+        } catch (err: any) {
+          console.warn("[payment-webhook-invalid-signature]", err?.message);
+          return new Response("Invalid signature", { status: 400 });
+        }
+
+        const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+
+        if (event?.id) {
+          const { error: dedupeErr } = await supabaseAdmin.from("webhook_events").insert({
+            provider: "stripe",
+            event_id: String(event.id),
+            event_type: String(event.type || "event"),
+            payload: event as never,
+          });
+          if (dedupeErr?.code === "23505") {
+            return Response.json({ received: true, duplicate: true });
           }
         }
 
         switch (event.type) {
           case "checkout.session.completed": {
             const session = event.data.object;
-            console.log("Stripe Checkout completed:", session.id);
-
-            // Verify terms of service acceptance
-            if (session.consent?.terms_of_service === "accepted") {
-              console.log("Customer accepted terms of service");
+            if (session.payment_status && session.payment_status !== "paid") {
+              break;
             }
 
-            // Check promotional email consent
-            if (session.consent?.promotions === "opt_in") {
-              const email = session.customer_details?.email;
-              console.log("Customer opted in for promotional emails:", email);
-            }
-
-            // Liberação automática do Telegram e confirmação do pagamento
             try {
               let paymentId = session.metadata?.payment_id;
+              let leadId = session.metadata?.lead_id;
 
-              if (!paymentId && session.metadata?.lead_id) {
-                const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+              if (!paymentId && leadId) {
                 const { data: p } = await supabaseAdmin
                   .from("payments")
-                  .select("id")
-                  .eq("lead_id", session.metadata.lead_id)
+                  .select("id,lead_id")
+                  .eq("lead_id", leadId)
                   .eq("status", "pending")
                   .order("created_at", { ascending: false })
                   .limit(1)
@@ -67,17 +68,18 @@ export const Route = createFileRoute("/api/webhook")({
               if (paymentId) {
                 const { approvePayment } = await import("@/lib/finance.server");
                 await approvePayment(paymentId);
-                console.log("[stripe-payment-approved-successfully]", paymentId);
-              } else {
-                console.warn("[stripe-no-payment-id-found]", session.id, session.metadata);
+                try {
+                  const { cancelPendingDownsells } = await import("@/lib/downsell.server");
+                  await cancelPendingDownsells({ leadId: leadId || undefined, orderId: paymentId });
+                } catch {}
               }
             } catch (fulfillErr) {
-              console.error("[stripe-fulfill-error]", fulfillErr);
+              console.error("[payment-webhook-fulfill-error]", fulfillErr);
             }
             break;
           }
           default:
-            console.log("Unhandled Stripe event type:", event.type);
+            break;
         }
 
         return Response.json({ received: true });

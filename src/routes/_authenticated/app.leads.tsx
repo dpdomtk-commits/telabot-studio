@@ -147,9 +147,13 @@ function LeadsPage() {
   const { data: leadsData, isLoading } = useQuery({
     queryKey: ["leads", botId, status, from, to],
     queryFn: async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      const uid = userData.user?.id;
+      if (!uid) return { leads: [] as Lead[], payments: [], conversations: [] };
       let q = supabase
         .from("leads")
         .select("id,bot_id,name,telegram_id,telegram_username,status,created_at,bots(name,telegram_username)")
+        .eq("user_id", uid)
         .order("created_at", { ascending: false })
         .limit(300);
       if (botId !== "all") q = q.eq("bot_id", botId);
@@ -158,10 +162,11 @@ function LeadsPage() {
       if (to) q = q.lte("created_at", new Date(`${to}T23:59:59`).toISOString());
       const [leadsRes, paymentsRes, convsRes] = await Promise.all([
         q,
-        supabase.from("payments").select("lead_id,amount_cents,status").limit(600),
+        supabase.from("payments").select("lead_id,amount_cents,status").eq("user_id", uid).limit(600),
         supabase
           .from("conversations")
           .select("lead_id,unread_count,last_message_preview,last_message_at")
+          .eq("user_id", uid)
           .limit(400),
       ]);
       if (leadsRes.error) throw leadsRes.error;

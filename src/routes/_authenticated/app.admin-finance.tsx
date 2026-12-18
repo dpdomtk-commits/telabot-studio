@@ -13,7 +13,6 @@ import {
   setUserBlocked,
 } from "@/lib/finance.functions";
 import { PageHeader, EmptyState } from "@/components/app/PageHeader";
-import { SyncpayGatewayCard } from "@/components/app/SyncpayGatewayCard";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -35,10 +34,10 @@ export const Route = createFileRoute("/_authenticated/app/admin-finance")({
       { title: "Financeiro admin | CASH BOT" },
       {
         name: "description",
-        content: "Gestão da gateway interna: saldos, cobranças, saques e taxas da plataforma.",
+        content: "Gestão financeira CashX: saldos, cobranças, saques e taxas da plataforma.",
       },
       { property: "og:title", content: "Financeiro admin | CASH BOT" },
-      { property: "og:description", content: "Gestão da gateway interna do CASH BOT." },
+      { property: "og:description", content: "Gestão financeira CashX do CASH BOT." },
     ],
   }),
   component: AdminFinancePage,
@@ -158,7 +157,7 @@ function AdminFinancePage() {
     <div>
       <PageHeader
         title="Financeiro admin"
-        description="Saldos, cobranças, saques e configuração de taxas da gateway."
+        description="Saldos, cobranças, saques e configuração de taxas da CashX."
       />
 
       <div className="grid gap-4 sm:grid-cols-3">
@@ -183,12 +182,7 @@ function AdminFinancePage() {
           <TabsTrigger value="wallets">Carteiras</TabsTrigger>
           <TabsTrigger value="charges">Cobranças</TabsTrigger>
           <TabsTrigger value="settings">Taxas</TabsTrigger>
-          <TabsTrigger value="gateway">Gateway</TabsTrigger>
         </TabsList>
-
-        <TabsContent value="gateway" className="mt-4">
-          <SyncpayGatewayCard />
-        </TabsContent>
 
         <TabsContent value="withdrawals" className="mt-4">
           {(data?.withdrawals.length ?? 0) === 0 ? (
@@ -471,7 +465,7 @@ function SettingsForm({ settings, onDone }: { settings: Settings; onDone: () => 
 
   return (
     <div className="panel max-w-2xl p-5">
-      <p className="text-sm font-medium">Configurações da gateway</p>
+      <p className="text-sm font-medium">Configurações financeiras CashX</p>
       <div className="mt-4 grid gap-4 sm:grid-cols-2">
         {fields.map((f) => (
           <div key={f.key} className="space-y-2">

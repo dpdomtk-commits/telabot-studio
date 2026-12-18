@@ -84,9 +84,13 @@ export function useBots() {
   return useQuery({
     queryKey: ["bots"],
     queryFn: async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      const uid = userData.user?.id;
+      if (!uid) return [] as BotRow[];
       const { data, error } = await supabase
         .from("bots")
         .select("id,name,token,telegram_username,status,created_at")
+        .eq("user_id", uid)
         .order("created_at", { ascending: false });
       if (error) throw error;
       return (data ?? []) as BotRow[];
@@ -121,14 +125,18 @@ function BotsPage() {
     queryKey: ["bot-cards-extras"],
     staleTime: 20_000,
     queryFn: async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      const uid = userData.user?.id;
+      if (!uid) return { flows: [], leads: [], payments: [] };
       const [flowsRes, leadsRes, paymentsRes] = await Promise.all([
         supabase
           .from("flows")
           .select("id,name,bot_id,is_active,status,updated_at")
+          .eq("user_id", uid)
           .order("is_active", { ascending: false })
           .order("updated_at", { ascending: false }),
-        supabase.from("leads").select("id,bot_id").limit(1000),
-        supabase.from("payments").select("id,bot_id,status,amount_cents").limit(1000),
+        supabase.from("leads").select("id,bot_id").eq("user_id", uid).limit(1000),
+        supabase.from("payments").select("id,bot_id,status,amount_cents").eq("user_id", uid).limit(1000),
       ]);
       return {
         flows: flowsRes.data ?? [],

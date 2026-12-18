@@ -113,16 +113,20 @@ function FlowsPage() {
   const { data, isLoading } = useQuery({
     queryKey: ["flows-overview"],
     queryFn: async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      const uid = userData.user?.id;
+      if (!uid) return { flows: [] as FlowRow[], leads: [], payments: [], conversions: 0, revenue: 0, subscribers: 0 };
       const [flows, leads, payments, subscriptions] = await Promise.all([
         supabase
           .from("flows")
           .select(
             "id,name,description,bot_id,status,mode,share_code,is_active,created_at,updated_at,bots(name)",
           )
+          .eq("user_id", uid)
           .order("updated_at", { ascending: false }),
-        supabase.from("leads").select("id,bot_id,status"),
-        supabase.from("payments").select("bot_id,flow_id,amount_cents,net_cents,status"),
-        supabase.from("subscriptions").select("id,amount_cents,interval_days,status"),
+        supabase.from("leads").select("id,bot_id,status").eq("user_id", uid),
+        supabase.from("payments").select("bot_id,flow_id,amount_cents,net_cents,status").eq("user_id", uid),
+        supabase.from("subscriptions").select("id,amount_cents,interval_days,status").eq("user_id", uid),
       ]);
       const approved = (payments.data ?? []).filter((p) => p.status === "approved");
       const activeSubs = (subscriptions.data ?? []).filter((s) => s.status === "active");
@@ -223,7 +227,7 @@ function FlowsPage() {
       const url = URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `${flow.name.replace(/[^\w-]+/g, "-").toLowerCase()}.aurumflow.json`;
+      link.download = `${flow.name.replace(/[^\w-]+/g, "-").toLowerCase()}.cashx.json`;
       link.click();
       URL.revokeObjectURL(url);
     },

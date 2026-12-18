@@ -38,10 +38,19 @@ export function StripeEmbeddedForm({
   provider?: string;
   customPublishableKey?: string;
 }) {
-  const providerLabel = "CASH BOT Pay";
+  const providerLabel = "CashX Pay";
   const [isSuccess, setIsSuccess] = useState(false);
   const [redirectError, setRedirectError] = useState<string | null>(null);
   const [isCancelled, setIsCancelled] = useState(false);
+
+  const sanitizeCheckoutError = (raw?: string) => {
+    const msg = String(raw || "").trim();
+    if (!msg) return `Não foi possível iniciar o checkout da ${providerLabel}.`;
+    if (/whop|stripe|omega|syncpay|gateway|company id|secret key/i.test(msg)) {
+      return `Não foi possível iniciar o checkout da ${providerLabel} no momento. Tente novamente em instantes.`;
+    }
+    return msg;
+  };
 
   const redirectToStripeCheckout = useCallback(async () => {
     setRedirectError(null);
@@ -67,13 +76,13 @@ export function StripeEmbeddedForm({
 
       const data = await res.json().catch(() => ({}));
       if (!res.ok || !data?.url) {
-        throw new Error(data?.error || `Não foi possível iniciar o checkout da ${providerLabel}.`);
+        throw new Error(sanitizeCheckoutError(data?.error));
       }
 
       window.location.replace(data.url);
     } catch (err: any) {
       console.error("[intl-redirect-error]", err);
-      setRedirectError(err?.message || `Falha ao redirecionar para a ${providerLabel}.`);
+      setRedirectError(sanitizeCheckoutError(err?.message));
     }
   }, [planName, price, currency, mode, leadId, botId, planId, whopPlanId, priceId, paymentId, botUser, provider, providerLabel]);
 
@@ -81,14 +90,15 @@ export function StripeEmbeddedForm({
     if (typeof window === "undefined") return;
 
     const sp = new URLSearchParams(window.location.search);
-    if (sp.get("success") === "true" || sp.get("session_id")) {
+    const sessionId = sp.get("session_id") || undefined;
+    if (sp.get("success") === "true" || sessionId) {
       setIsSuccess(true);
       const pId = paymentId || sp.get("payment_id");
-      if (pId) {
+      if (pId || sessionId) {
         fetch("/api/confirm-stripe-payment", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ payment_id: pId }),
+          body: JSON.stringify({ payment_id: pId, session_id: sessionId }),
         }).catch(() => undefined);
       }
       return;

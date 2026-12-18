@@ -230,7 +230,7 @@ const emptyStripe = (webhookUrl: string): UserStripeStatus => ({
 export const getMyStripe = createServerFn({ method: "GET" })
   .middleware([requireSupabaseAuth])
   .handler(async ({ context }): Promise<UserStripeStatus> => {
-    const domain = process.env.DOMAIN || "https://telabot-studio.vercel.app";
+    const domain = process.env.DOMAIN || process.env.PUBLIC_SITE_URL || "https://www.botcashx.online";
     const webhookUrl = `${domain}/api/webhook`;
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
 

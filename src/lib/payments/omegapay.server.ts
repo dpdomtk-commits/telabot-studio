@@ -16,12 +16,16 @@ export type OmegaCredentials = {
 };
 
 export function getOmegaConfig() {
-  const domain = (process.env.DOMAIN || "https://telabot-studio.vercel.app").replace(/\/+$/, "");
+  const domain = (process.env.DOMAIN || process.env.PUBLIC_SITE_URL || "https://www.botcashx.online").replace(/\/+$/, "");
+  const webhookSecret = (process.env.OMEGAPAY_WEBHOOK_SECRET || "").trim();
+  const webhookUrl = webhookSecret
+    ? `${domain}/api/public/webhooks/omegapay?token=${encodeURIComponent(webhookSecret)}`
+    : `${domain}/api/public/webhooks/omegapay`;
   return {
     baseUrl: (process.env.OMEGAPAY_BASE_URL || DEFAULT_BASE_URL).replace(/\/+$/, ""),
     clientId: process.env.OMEGAPAY_CLIENT_ID || DEFAULT_CLIENT_ID,
     clientSecret: process.env.OMEGAPAY_CLIENT_SECRET || DEFAULT_CLIENT_SECRET,
-    webhookUrl: `${domain}/api/public/webhooks/omegapay`,
+    webhookUrl,
   };
 }
 
@@ -31,7 +35,7 @@ export async function testOmegaConnection(creds?: Partial<OmegaCredentials>): Pr
   const secretKey = creds?.clientSecret || cfg.clientSecret;
 
   if (!publicKey || !secretKey) {
-    return { ok: false, message: "Chaves de API OmegaPay não configuradas" };
+    return { ok: false, message: "Credenciais PIX CashX não configuradas" };
   }
 
   try {
@@ -42,6 +46,7 @@ export async function testOmegaConnection(creds?: Partial<OmegaCredentials>): Pr
         "x-secret-key": secretKey,
         "Content-Type": "application/json",
       },
+      signal: AbortSignal.timeout(8_000),
     });
 
     const data = await res.json().catch(() => ({}));
@@ -59,13 +64,13 @@ export async function testOmegaConnection(creds?: Partial<OmegaCredentials>): Pr
   } catch (err: any) {
     return {
       ok: false,
-      message: err?.message || "Falha ao conectar com a API OmegaPay",
+      message: err?.message || "Falha ao conectar com o serviço PIX CashX",
     };
   }
 }
 
 /**
- * Cria uma cobrança PIX nativa na Omega Payments via POST /gateway/pix/receive
+ * Cria uma cobrança PIX nativa CashX
  */
 export async function createOmegaPixCharge(
   input: ChargeInput,
@@ -76,7 +81,7 @@ export async function createOmegaPixCharge(
   const secretKey = credsOverride?.clientSecret || cfg.clientSecret;
 
   if (!publicKey || !secretKey) {
-    throw new Error("Credenciais da Omega Payments não configuradas no servidor.");
+    throw new Error("Serviço PIX CashX indisponível no momento.");
   }
 
   const amountReais = Number((input.amountCents / 100).toFixed(2));
@@ -105,7 +110,7 @@ export async function createOmegaPixCharge(
     ],
     metadata: {
       orderId: input.chargeId,
-      provider: "cashbot",
+      provider: "cashx",
     },
     callbackUrl: cfg.webhookUrl,
   };
@@ -119,14 +124,14 @@ export async function createOmegaPixCharge(
       Accept: "application/json",
     },
     body: JSON.stringify(payload),
+    signal: AbortSignal.timeout(10_000),
   });
 
   const data = await response.json().catch(() => ({}));
 
   if (!response.ok || !data?.pix?.code) {
-    const errMsg = data?.message || data?.errorDescription || `HTTP ${response.status} ao gerar PIX na OmegaPay`;
-    console.error("[omegapay-create-error]", { status: response.status, data });
-    throw new Error(errMsg);
+    console.error("[pix-create-error]", { status: response.status, data });
+    throw new Error("Não foi possível gerar o código PIX CashX no momento.");
   }
 
   return {

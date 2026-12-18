@@ -399,8 +399,8 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
             editMessageReplyMarkup,
           } = telegramMod;
 
-          // Etapa 2: Lookup instantâneo (0ms) via query params auto-contidos da URL do webhook ou fallback em DB autenticado com &j=
-          const reqUrl = new URL(request.url, "https://telabot-studio.vercel.app");
+          // Etapa 2: Lookup instantâneo (0ms) via query params auto-contidos da URL do webhook ou fallback em DB
+          const reqUrl = new URL(request.url, "https://www.botcashx.online");
           const qToken = reqUrl.searchParams.get("t")?.trim() || "";
           const qUserId = reqUrl.searchParams.get("u")?.trim() || "";
           const qSecret = reqUrl.searchParams.get("s");
@@ -439,7 +439,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
           if (!bot) return new Response("Not found", { status: 404 });
 
           const secret = request.headers.get("x-telegram-bot-api-secret-token") ?? "";
-          if (bot.webhook_secret && secret && secret !== bot.webhook_secret && !qToken) {
+          if (bot.webhook_secret && !qToken && secret !== bot.webhook_secret) {
             return new Response("Unauthorized", { status: 401 });
           }
 
@@ -465,6 +465,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
               method: "POST",
               headers: { "content-type": "application/json", Connection: "keep-alive" },
               body: JSON.stringify({ callback_query_id: cb.id }),
+              signal: AbortSignal.timeout(4_000),
             }).catch(() => undefined);
           }
 
@@ -476,7 +477,9 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
           if (msgLower.startsWith("/start") || msgLower === "start") {
             const fallbackLeadId = leadCache.get(leadKey)?.id ?? `lead-${from.id}`;
 
-            resolveOrCreateLead(supabaseAdmin, bot, fromUser)
+            // Single-flight: evita criação duplicada de leads no primeiro /start
+            const leadPromise = resolveOrCreateLead(supabaseAdmin, bot, fromUser).catch(() => null);
+            leadPromise
               .then((realId) => {
                 if (realId && update.message) {
                   return recordInboundLeadMessage(supabaseAdmin, bot, realId, update.message, fromUser);
@@ -493,12 +496,12 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
               chatId,
             });
 
-            // Aguarda até 2s para garantir que o lead exista, idioma inicial salvo e downsells de /start gravados
+            // Aguarda até 1.5s para garantir que o lead exista, idioma inicial salvo e downsells de /start gravados
             try {
               const resolvedLeadId =
                 leadCache.get(leadKey)?.id ??
                 (await Promise.race([
-                  resolveOrCreateLead(supabaseAdmin, bot, fromUser),
+                  leadPromise,
                   new Promise<null>((r) => setTimeout(() => r(null), 1200)),
                 ])) ??
                 fallbackLeadId;
@@ -517,20 +520,15 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
                   chatId,
                 );
               }
-              const { scheduleStartDownsells, processScheduledDownsells } = await import(
-                "@/lib/downsell.server"
-              );
+              const { scheduleStartDownsells } = await import("@/lib/downsell.server");
               await Promise.race([
-                Promise.allSettled([
-                  scheduleStartDownsells({
-                    userId: bot.user_id,
-                    botId: bot.id,
-                    leadId: resolvedLeadId,
-                    chatId,
-                  }),
-                  processScheduledDownsells(),
-                ]),
-                new Promise((r) => setTimeout(r, 2000)),
+                scheduleStartDownsells({
+                  userId: bot.user_id,
+                  botId: bot.id,
+                  leadId: resolvedLeadId,
+                  chatId,
+                }),
+                new Promise((r) => setTimeout(r, 1500)),
               ]);
             } catch (e) {
               console.warn("[downsell-start-schedule-bg]", e);
@@ -564,11 +562,6 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
               leadId = (await resolveOrCreateLead(supabaseAdmin, bot, fromUser)) ?? `lead-${from.id}`;
             }
           }
-
-          // Trigger oportunístico em background de downsells vencidos
-          import("@/lib/downsell.server")
-            .then(({ processScheduledDownsells }) => processScheduledDownsells())
-            .catch(() => undefined);
 
           if (data) {
             logCallbackChatActionBg(supabaseAdmin, bot, leadId, fromUser, data);
@@ -791,8 +784,9 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
             const welcomeMediaCount = (Array.isArray(cfg.welcome?.media) ? cfg.welcome.media : []).filter(
               (m: any) => Boolean(m?.fileId || m?.url),
             ).length;
+            const cbMsgHasMedia = Boolean((cb?.message as any)?.photo || (cb?.message as any)?.video);
             const vitrineRows =
-              cfg.welcome?.mediaMode === "showcase" && welcomeMediaCount > 1
+              cbMsgHasMedia && cfg.welcome?.mediaMode === "showcase" && welcomeMediaCount > 1
                 ? [buildVitrineRow("w", 0, 0, welcomeMediaCount)]
                 : [];
             const currencyMarkup = {
@@ -859,11 +853,39 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
             return Response.json({ ok: true });
           }
 
-          // 6. Confirmação manual de pagamento PIX
+          // 6. Verificação real de status de pagamento PIX (nunca libera VIP sem compensação real!)
           if (data.startsWith("check_payment:")) {
-            const paymentId = data.slice(14);
-            const { approvePayment } = await import("@/lib/finance.server");
-            await approvePayment(paymentId);
+            const paymentId = data.slice(14).trim();
+            const prefs = await getLeadPreferences(leadId, chatId);
+            const isEn = prefs.language === "en";
+
+            const { data: payRow } = paymentId
+              ? await supabaseAdmin
+                  .from("payments")
+                  .select("id,status")
+                  .eq("id", paymentId)
+                  .eq("bot_id", bot.id)
+                  .maybeSingle()
+              : { data: null };
+
+            if (payRow?.status === "approved") {
+              await telegramMod.deliverForPayment(payRow.id);
+              await sendMessage(
+                bot.token,
+                chatId,
+                isEn
+                  ? "✅ Your payment is already confirmed! Check the message above for your VIP access."
+                  : "✅ Seu pagamento já foi confirmado! Confira a mensagem acima com o seu acesso liberado.",
+              );
+            } else {
+              await sendMessage(
+                bot.token,
+                chatId,
+                isEn
+                  ? "⏳ We haven't received the bank confirmation yet. As soon as your payment clears (usually within seconds), we will automatically send your access right here!"
+                  : "⏳ Ainda estamos aguardando a compensação do seu PIX pelo banco. Assim que o pagamento for confirmado (geralmente em poucos segundos), seu acesso será enviado automaticamente aqui!",
+              );
+            }
             return Response.json({ ok: true });
           }
 
@@ -1004,10 +1026,14 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
                 () => undefined,
               );
             }
+            const prefs = await getLeadPreferences(leadId, chatId);
+            const isEn = prefs.language === "en";
             await sendMessage(
               bot.token,
               chatId,
-              "✅ Tudo certo! Seu acesso principal continua normalmente liberado.",
+              isEn
+                ? "✅ All good! Your main VIP access remains active and ready for you."
+                : "✅ Tudo certo! Seu acesso principal continua normalmente liberado.",
             );
             return Response.json({ ok: true });
           }
@@ -1053,14 +1079,25 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
 
             if (resumeHandle && resumeHandle.startsWith("plan-")) {
               const planId = resumeHandle.slice(5);
-              await handlePixPlanPurchase({
+              const showedBump = await telegramMod.maybeSendOrderBumpBeforeCharge({
                 userId: bot.user_id,
                 botId: bot.id,
                 token: bot.token,
                 leadId,
                 chatId,
                 planId,
+                currency: "BRL",
               });
+              if (!showedBump) {
+                await handlePixPlanPurchase({
+                  userId: bot.user_id,
+                  botId: bot.id,
+                  token: bot.token,
+                  leadId,
+                  chatId,
+                  planId,
+                });
+              }
               return Response.json({ ok: true });
             }
           }

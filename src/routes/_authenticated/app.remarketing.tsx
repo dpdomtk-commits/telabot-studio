@@ -439,6 +439,8 @@ export function RemarketingPage() {
       const res = await sendRemarketingBroadcast({
         data: {
           target: c.target,
+          segment: c.segment,
+          period: c.period,
           flowIds: c.flowIds,
           message: c.message,
           ...(c.mediaUrl ? { mediaUrl: c.mediaUrl, mediaKind: c.mediaKind ?? "image" } : {}),

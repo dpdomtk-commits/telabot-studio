@@ -19,7 +19,7 @@ export function isValidWhopApiKey(val?: string | null): val is string {
 }
 
 export function whopWebhookUrl(): string {
-  const domain = (process.env.DOMAIN || "https://telabot-studio.vercel.app").replace(/\/+$/, "");
+  const domain = (process.env.DOMAIN || process.env.PUBLIC_SITE_URL || "https://www.botcashx.online").replace(/\/+$/, "");
   return `${domain}/api/public/webhooks/whop`;
 }
 
@@ -223,24 +223,33 @@ export async function testWhopConnection(creds: {
   }
 }
 
+const whopProductIdCache = new Map<string, { productId: string; expiresAt: number }>();
+
 async function resolveOrCreateWhopProductId(
   apiKey: string,
   companyId: string,
   productName: string,
 ): Promise<string | undefined> {
   if (!companyId) return undefined;
+  const cached = whopProductIdCache.get(companyId);
+  if (cached && cached.expiresAt > Date.now()) return cached.productId;
   try {
     const listRes = await fetch(
       `${WHOP_API_BASE}/products?company_id=${encodeURIComponent(companyId)}&first=1`,
       {
         method: "GET",
         headers: { Authorization: `Bearer ${apiKey}`, Accept: "application/json" },
+        signal: AbortSignal.timeout(8_000),
       },
     );
     if (listRes.ok) {
       const listData = (await listRes.json().catch(() => ({}))) as any;
       const firstProd = listData?.data?.[0];
-      if (firstProd?.id) return String(firstProd.id);
+      if (firstProd?.id) {
+        const pid = String(firstProd.id);
+        whopProductIdCache.set(companyId, { productId: pid, expiresAt: Date.now() + 30 * 60_000 });
+        return pid;
+      }
     }
 
     const createRes = await fetch(`${WHOP_API_BASE}/products`, {
@@ -254,10 +263,15 @@ async function resolveOrCreateWhopProductId(
         company_id: companyId,
         title: (productName || "VIP Access").slice(0, 80),
       }),
+      signal: AbortSignal.timeout(8_000),
     });
     if (createRes.ok) {
       const created = (await createRes.json().catch(() => ({}))) as any;
-      if (created?.id) return String(created.id);
+      if (created?.id) {
+        const pid = String(created.id);
+        whopProductIdCache.set(companyId, { productId: pid, expiresAt: Date.now() + 30 * 60_000 });
+        return pid;
+      }
     }
   } catch (err) {
     console.warn("[whop-resolve-product-warning]", err);
@@ -309,6 +323,7 @@ export async function createWhopCheckoutSession(params: {
         Accept: "application/json",
       },
       body: JSON.stringify(payload),
+      signal: AbortSignal.timeout(10_000),
     });
     const data = (await res.json().catch(() => ({}))) as any;
     const purchaseUrl = data?.purchase_url || data?.url || data?.checkout_url;
@@ -387,6 +402,7 @@ export async function createWhopCheckoutSession(params: {
           Accept: "application/json",
         },
         body: JSON.stringify(variantBody),
+        signal: AbortSignal.timeout(10_000),
       });
       const varData = (await varRes.json().catch(() => ({}))) as any;
       if (varRes.ok && varData?.id) {
@@ -438,7 +454,7 @@ export function verifyWhopWebhookSignature(
   secret: string,
 ): boolean {
   const cleanSecret = (secret || "").trim();
-  if (!cleanSecret) return true;
+  if (!cleanSecret) return false;
 
   const webhookId = headers.get("webhook-id") || "";
   const webhookTimestamp = headers.get("webhook-timestamp") || "";

@@ -9,10 +9,13 @@ export type TelegramValidation =
   | { ok: false; error: string };
 
 export const validateTelegramToken = createServerFn({ method: "POST" })
+  .middleware([requireSupabaseAuth])
   .validator((data: unknown) => schema.parse(data))
   .handler(async ({ data }): Promise<TelegramValidation> => {
     try {
-      const res = await fetch(`https://api.telegram.org/bot${data.token}/getMe`);
+      const res = await fetch(`https://api.telegram.org/bot${data.token}/getMe`, {
+        signal: AbortSignal.timeout(8_000),
+      });
       const json = (await res.json()) as {
         ok: boolean;
         description?: string;
@@ -34,6 +37,8 @@ export const validateTelegramToken = createServerFn({ method: "POST" })
 
 const broadcastSchema = z.object({
   target: z.enum(["pix_pending", "abandoned", "all_leads"]),
+  segment: z.enum(["all", "not_bought", "bought", "pix_generated", "vip_expired", "group_members"]).optional(),
+  period: z.enum(["total", "today", "yesterday", "7d", "30d"]).optional(),
   flowIds: z.array(z.string()).default([]),
   message: z.string().trim().min(1).max(4000),
   mediaUrl: z.string().trim().optional(),
@@ -59,7 +64,7 @@ export type RemarketingBroadcastResult = {
   message: string;
 };
 
-/** Dispara campanha/broadcast real via Telegram Bot API para os leads segmentados dos fluxos escolhidos. */
+/** Dispara campanha/broadcast real via Telegram Bot API em lotes paralelos controlados (respeitando rate limit). */
 export const sendRemarketingBroadcast = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: unknown) => broadcastSchema.parse(data))
@@ -83,6 +88,16 @@ export const sendRemarketingBroadcast = createServerFn({ method: "POST" })
     });
     const botIds = Array.from(new Set(flows.map((f) => f.bot_id).filter(Boolean))) as string[];
 
+    if (data.flowIds.length > 0 && botIds.length === 0) {
+      return {
+        ok: false,
+        sent: 0,
+        failed: 0,
+        totalTargets: 0,
+        message: "Os fluxos selecionados não possuem nenhum robô vinculado.",
+      };
+    }
+
     const bots = await fetchRows<{ id: string; token: string; name: string }>((c) => {
       const q = c.from("bots").select("id,token,name").eq("user_id", context.userId);
       return botIds.length > 0 ? q.in("id", botIds) : q;
@@ -101,6 +116,26 @@ export const sendRemarketingBroadcast = createServerFn({ method: "POST" })
     const activeBotIds = bots.map((b) => b.id);
     const botTokenMap = new Map<string, string>(bots.map((b) => [b.id, b.token]));
 
+    // Filtro de período real
+    const now = new Date();
+    let createdGte: string | null = null;
+    let createdLt: string | null = null;
+    if (data.period === "today") {
+      const d = new Date(now);
+      d.setHours(0, 0, 0, 0);
+      createdGte = d.toISOString();
+    } else if (data.period === "yesterday") {
+      const end = new Date(now);
+      end.setHours(0, 0, 0, 0);
+      const start = new Date(end.getTime() - 86_400_000);
+      createdGte = start.toISOString();
+      createdLt = end.toISOString();
+    } else if (data.period === "7d") {
+      createdGte = new Date(now.getTime() - 7 * 86_400_000).toISOString();
+    } else if (data.period === "30d") {
+      createdGte = new Date(now.getTime() - 30 * 86_400_000).toISOString();
+    }
+
     const [leads, payments] = await Promise.all([
       fetchRows<{
         id: string;
@@ -109,15 +144,19 @@ export const sendRemarketingBroadcast = createServerFn({ method: "POST" })
         name: string | null;
         telegram_username: string | null;
         status: string;
-      }>((c) =>
-        c
+        created_at: string;
+      }>((c) => {
+        let q = c
           .from("leads")
-          .select("id,bot_id,telegram_id,name,telegram_username,status")
+          .select("id,bot_id,telegram_id,name,telegram_username,status,created_at")
           .eq("user_id", context.userId)
           .in("bot_id", activeBotIds)
           .order("created_at", { ascending: false })
-          .limit(400),
-      ),
+          .limit(1000);
+        if (createdGte) q = q.gte("created_at", createdGte);
+        if (createdLt) q = q.lt("created_at", createdLt);
+        return q;
+      }),
       fetchRows<{
         lead_id: string | null;
         status: string;
@@ -129,8 +168,9 @@ export const sendRemarketingBroadcast = createServerFn({ method: "POST" })
           .from("payments")
           .select("lead_id,status,pix_code,product_name,amount_cents,created_at")
           .eq("user_id", context.userId)
+          .in("bot_id", activeBotIds)
           .order("created_at", { ascending: false })
-          .limit(400),
+          .limit(3000),
       ),
     ]);
 
@@ -144,13 +184,20 @@ export const sendRemarketingBroadcast = createServerFn({ method: "POST" })
       }
     }
 
+    const effectiveSegment = data.segment;
     const targetLeads = leads.filter((lead) => {
       if (!lead.telegram_id) return false;
-      if (data.target === "pix_pending") {
+      if (effectiveSegment === "bought" || effectiveSegment === "group_members") {
+        return approvedLeadIds.has(lead.id) || lead.status === "converted";
+      }
+      if (effectiveSegment === "vip_expired") {
+        return approvedLeadIds.has(lead.id) || lead.status === "converted";
+      }
+      if (effectiveSegment === "pix_generated" || data.target === "pix_pending") {
         return pendingByLead.has(lead.id) && !approvedLeadIds.has(lead.id);
       }
-      if (data.target === "abandoned") {
-        return !approvedLeadIds.has(lead.id);
+      if (effectiveSegment === "not_bought" || data.target === "abandoned") {
+        return !approvedLeadIds.has(lead.id) && lead.status !== "converted";
       }
       return true;
     });
@@ -175,7 +222,7 @@ export const sendRemarketingBroadcast = createServerFn({ method: "POST" })
           return [
             {
               text: `🔥 ${p.name.slice(0, 24)} — R$ ${priceLabel}`,
-              callback_data: `rmk_pix:${cents}:${shortTitle}`,
+              callback_data: `rmk_pix:${cents}:${shortTitle}`.slice(0, 64),
             },
           ];
         }),
@@ -189,7 +236,7 @@ export const sendRemarketingBroadcast = createServerFn({ method: "POST" })
           [
             {
               text: `🔥 ${data.offerName || "Aproveitar Oferta"} — R$ ${priceLabel}`,
-              callback_data: `rmk_pix:${cents}:${shortTitle}`,
+              callback_data: `rmk_pix:${cents}:${shortTitle}`.slice(0, 64),
             },
           ],
         ],
@@ -199,40 +246,65 @@ export const sendRemarketingBroadcast = createServerFn({ method: "POST" })
     let sent = 0;
     let failed = 0;
 
-    for (const lead of targetLeads) {
-      const token = lead.bot_id ? botTokenMap.get(lead.bot_id) : undefined;
-      if (!token || !lead.telegram_id) continue;
+    // Disparo em lotes paralelos de 15 mensagens (~25 msg/s < limite de 30 msg/s do Telegram)
+    const BATCH_SIZE = 15;
+    for (let i = 0; i < targetLeads.length; i += BATCH_SIZE) {
+      const batch = targetLeads.slice(i, i + BATCH_SIZE);
+      const results = await Promise.allSettled(
+        batch.map(async (lead) => {
+          const token = lead.bot_id ? botTokenMap.get(lead.bot_id) : undefined;
+          if (!token || !lead.telegram_id) return false;
 
-      const pendingInfo = pendingByLead.get(lead.id);
-      const leadName = lead.name || (lead.telegram_username ? `@${lead.telegram_username}` : "Cliente");
-      const planLabel = pendingInfo?.product_name || data.offerName || "Plano VIP";
-      const pixCode = pendingInfo?.pix_code || "";
+          const pendingInfo = pendingByLead.get(lead.id);
+          const leadName = lead.name || (lead.telegram_username ? `@${lead.telegram_username}` : "Cliente");
+          const planLabel = pendingInfo?.product_name || data.offerName || "Plano VIP";
+          const pixCode = pendingInfo?.pix_code || "";
 
-      const rendered = data.message
-        .replace(/\{nome\}/gi, leadName)
-        .replace(/\{plano\}/gi, planLabel)
-        .replace(/\{pix_copia_cola\}/gi, pixCode);
+          const rendered = data.message
+            .replace(/\{nome\}/gi, leadName)
+            .replace(/\{plano\}/gi, planLabel)
+            .replace(/\{pix_copia_cola\}/gi, pixCode);
 
-      let res: { ok: boolean } = { ok: false };
-      if (data.mediaUrl) {
-        res =
-          data.mediaKind === "video"
-            ? await sendVideo(token, Number(lead.telegram_id), data.mediaUrl, rendered, replyMarkup)
-            : await sendPhoto(token, Number(lead.telegram_id), data.mediaUrl, rendered, replyMarkup);
-      } else {
-        res = await sendMessage(token, Number(lead.telegram_id), rendered, replyMarkup);
+          let res: { ok: boolean } = { ok: false };
+          if (data.mediaUrl) {
+            if (rendered.length <= 1024) {
+              res =
+                data.mediaKind === "video"
+                  ? await sendVideo(token, Number(lead.telegram_id), data.mediaUrl, rendered, replyMarkup)
+                  : await sendPhoto(token, Number(lead.telegram_id), data.mediaUrl, rendered, replyMarkup);
+            } else {
+              // Legenda > 1024 chars: envia mídia primeiro e texto + botões logo abaixo sem cortar nada
+              if (data.mediaKind === "video") {
+                await sendVideo(token, Number(lead.telegram_id), data.mediaUrl).catch(() => undefined);
+              } else {
+                await sendPhoto(token, Number(lead.telegram_id), data.mediaUrl).catch(() => undefined);
+              }
+              res = await sendMessage(token, Number(lead.telegram_id), rendered, replyMarkup);
+            }
+          } else {
+            res = await sendMessage(token, Number(lead.telegram_id), rendered, replyMarkup);
+          }
+
+          return Boolean(res.ok);
+        }),
+      );
+
+      for (const r of results) {
+        if (r.status === "fulfilled" && r.value) sent++;
+        else failed++;
       }
 
-      if (res.ok) sent++;
-      else failed++;
+      if (i + BATCH_SIZE < targetLeads.length) {
+        await new Promise((resolve) => setTimeout(resolve, 600));
+      }
     }
 
     await logActivity(
       context.userId,
       "remarketing",
-      `disparo manual (${data.target}): ${sent} enviado(s)`,
+      `disparo manual (${effectiveSegment || data.target}): ${sent} enviado(s)`,
       undefined,
-      { target: data.target, sent, failed, totalTargets: targetLeads.length },
+      { target: effectiveSegment || data.target, period: data.period || "total", sent, failed, totalTargets: targetLeads.length },
     ).catch(() => undefined);
 
     return {
@@ -317,6 +389,7 @@ async function resolveLeadAndBot(
     .from("leads")
     .select("id,user_id,bot_id,name,telegram_id,telegram_username,status,created_at")
     .eq("id", opts.leadId)
+    .eq("user_id", context.userId)
     .maybeSingle();
   if (authLeadRes?.data) {
     lead = authLeadRes.data as ResolvedLeadRow;
@@ -325,6 +398,7 @@ async function resolveLeadAndBot(
       .from("leads")
       .select("id,user_id,bot_id,name,telegram_id,telegram_username,status,created_at")
       .eq("id", opts.leadId)
+      .eq("user_id", context.userId)
       .maybeSingle();
     if (adminLeadRes?.data) {
       lead = adminLeadRes.data as ResolvedLeadRow;
@@ -348,12 +422,14 @@ async function resolveLeadAndBot(
       .from("bots")
       .select("id,user_id,name,token,telegram_username,status")
       .eq("id", targetBotId)
+      .eq("user_id", context.userId)
       .maybeSingle();
     if (authBot?.data?.token) return authBot.data as ResolvedBotRow;
     const adminBot = await supabaseAdmin
       .from("bots")
       .select("id,user_id,name,token,telegram_username,status")
       .eq("id", targetBotId)
+      .eq("user_id", context.userId)
       .maybeSingle();
     if (adminBot?.data?.token) return adminBot.data as ResolvedBotRow;
     return null;
@@ -569,8 +645,9 @@ export const getLeadChatContext = createServerFn({ method: "POST" })
             ? c
                 .from("flows")
                 .select("id,bot_id,name,simple_config,status,is_active")
+                .eq("user_id", context.userId)
                 .eq("bot_id", bot.id)
-            : c.from("flows").select("id,bot_id,name,simple_config,status,is_active")
+            : c.from("flows").select("id,bot_id,name,simple_config,status,is_active").eq("user_id", context.userId)
           )
             .order("is_active", { ascending: false })
             .order("updated_at", { ascending: false })

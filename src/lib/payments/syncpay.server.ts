@@ -17,7 +17,7 @@ function config() {
     clientId: process.env["SYNCPAY_CLIENT_ID"] ?? "",
     clientSecret: process.env["SYNCPAY_CLIENT_SECRET"] ?? "",
     webhookToken: process.env["SYNCPAY_WEBHOOK_TOKEN"] ?? "",
-    publicUrl: (process.env["PUBLIC_SITE_URL"] || "https://aurumapi.lovable.app").replace(/\/+$/, ""),
+    publicUrl: (process.env["DOMAIN"] || process.env["PUBLIC_SITE_URL"] || "https://www.botcashx.online").replace(/\/+$/, ""),
   };
 }
 
@@ -55,6 +55,7 @@ export async function syncpayAuthToken(force = false, creds?: SyncpayCredentials
     method: "POST",
     headers: { "Content-Type": "application/json", Accept: "application/json" },
     body: JSON.stringify({ client_id: clientId, client_secret: clientSecret }),
+    signal: AbortSignal.timeout(8_000),
   });
   const payload = (await response.json().catch(() => ({}))) as {
     access_token?: string;
@@ -81,6 +82,7 @@ async function syncpayFetch(
   const token = await syncpayAuthToken(false, creds);
   const response = await fetch(`${baseUrl}${path}`, {
     ...init,
+    signal: init.signal ?? AbortSignal.timeout(10_000),
     headers: {
       ...(init.headers ?? {}),
       Accept: "application/json",
@@ -139,7 +141,7 @@ const syncpayProvider: PaymentProvider = {
       client: {
         name: (input.payerName ?? "Cliente CASH BOT").slice(0, 60),
         cpf: onlyDigits(input.payerDocument, "11122233396"),
-        email: input.payerEmail ?? `cobranca-${reference.slice(0, 8)}@CASH BOT.app`,
+        email: input.payerEmail ?? `cobranca-${reference.slice(0, 8)}@cashbot.app`,
         phone: onlyDigits(input.payerPhone, "11999999999"),
       },
     };

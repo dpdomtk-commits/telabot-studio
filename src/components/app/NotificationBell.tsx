@@ -33,9 +33,13 @@ export function NotificationBell() {
     queryKey: ["notifications"],
     refetchInterval: 30_000,
     queryFn: async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      const uid = userData.user?.id;
+      if (!uid) return [] as Notification[];
       const { data, error } = await supabase
         .from("notifications")
         .select("id,type,title,body,read_at,created_at")
+        .eq("user_id", uid)
         .order("created_at", { ascending: false })
         .limit(20);
       if (error) throw error;

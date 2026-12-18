@@ -9,8 +9,24 @@ const API = "https://api.telegram.org";
 
 export type TelegramSendResult = { ok: boolean; error?: string; result?: any };
 
-// Cache em memória de file_id do Telegram para evitar downloads/uploads repetidos
+// Cache em memória de file_id do Telegram particionado por bot (file_id no Telegram é exclusivo por bot!)
 export const telegramFileIdCache = new Map<string, string>();
+function fileIdCacheKey(token: string, urlOrFileId: string): string {
+  const tokenPrefix = token.split(":")[0] || token.slice(0, 12);
+  return `${tokenPrefix}:${urlOrFileId}`;
+}
+function getCachedTelegramFileId(token: string, urlOrFileId: string): string {
+  return telegramFileIdCache.get(fileIdCacheKey(token, urlOrFileId)) || urlOrFileId;
+}
+function setCachedTelegramFileId(token: string, urlOrFileId: string, fileId: string) {
+  if (!urlOrFileId || !fileId) return;
+  const key = fileIdCacheKey(token, urlOrFileId);
+  telegramFileIdCache.set(key, fileId);
+  if (telegramFileIdCache.size > 1000) {
+    const first = telegramFileIdCache.keys().next().value;
+    if (first) telegramFileIdCache.delete(first);
+  }
+}
 
 // Cache em memória do bot (TTL 30min com atualização imediata em qualquer edição)
 export const BOT_RECORD_TTL_MS = 1_800_000;
@@ -161,6 +177,7 @@ export async function sendChatAction(
         Connection: "keep-alive",
       },
       body: JSON.stringify({ chat_id: chatId, action }),
+      signal: AbortSignal.timeout(3_000),
     });
   } catch (err) {
     console.warn("[sendChatAction-err]", err);
@@ -176,6 +193,7 @@ async function callTelegram(token: string, method: string, body: unknown): Promi
         Connection: "keep-alive",
       },
       body: JSON.stringify(body),
+      signal: AbortSignal.timeout(10_000),
     });
     const json = (await res.json()) as { ok: boolean; description?: string; result?: any };
     if (!json.ok) return { ok: false, error: json.description ?? "Erro do Telegram" };
@@ -288,7 +306,7 @@ export async function editMessageMedia(
   caption?: string,
   replyMarkup?: unknown,
 ): Promise<TelegramSendResult> {
-  const cachedFileId = telegramFileIdCache.get(urlOrFileId) || urlOrFileId;
+  const cachedFileId = getCachedTelegramFileId(token, urlOrFileId);
   let result = await callTelegram(token, "editMessageMedia", {
     chat_id: chatId,
     message_id: messageId,
@@ -314,7 +332,7 @@ export async function editMessageMedia(
   }
 
   const fileId = result.ok ? extractTelegramMediaFileId(result.result, kind) : undefined;
-  if (fileId) telegramFileIdCache.set(urlOrFileId, fileId);
+  if (fileId) setCachedTelegramFileId(token, urlOrFileId, fileId);
   return result;
 }
 
@@ -351,7 +369,7 @@ async function sendTelegramMedia(
 ): Promise<TelegramSendResult> {
   const method = kind === "video" ? "sendVideo" : "sendPhoto";
   const field = kind === "video" ? "video" : "photo";
-  const cachedFileId = telegramFileIdCache.get(urlOrFileId) || urlOrFileId;
+  const cachedFileId = getCachedTelegramFileId(token, urlOrFileId);
 
   if (cachedFileId && cachedFileId.startsWith("data:")) {
     const commaIndex = cachedFileId.indexOf(",");
@@ -386,6 +404,7 @@ async function sendTelegramMedia(
           method: "POST",
           headers: { Connection: "keep-alive" },
           body: form,
+          signal: AbortSignal.timeout(15_000),
         });
         return (await res.json()) as TelegramSendResult;
       };
@@ -397,7 +416,7 @@ async function sendTelegramMedia(
       }
 
       const fileId = data.ok ? extractTelegramMediaFileId(data.result, kind) : undefined;
-      if (fileId) telegramFileIdCache.set(urlOrFileId, fileId);
+      if (fileId) setCachedTelegramFileId(token, urlOrFileId, fileId);
       return data;
     }
   }
@@ -427,7 +446,7 @@ async function sendTelegramMedia(
   }
 
   const fileId = result.ok ? extractTelegramMediaFileId(result.result, kind) : undefined;
-  if (fileId) telegramFileIdCache.set(urlOrFileId, fileId);
+  if (fileId) setCachedTelegramFileId(token, urlOrFileId, fileId);
   return result;
 }
 
@@ -457,63 +476,89 @@ export async function sendMediaGroup(
   mediaList: Array<{ type: "photo" | "video"; url: string; caption?: string }>
 ): Promise<TelegramSendResult> {
   if (!mediaList || mediaList.length === 0) return { ok: true };
-
-  const hasBase64 = mediaList.some((m) => m.url && m.url.startsWith("data:"));
-
-  if (hasBase64) {
-    const form = new FormData();
-    form.append("chat_id", String(chatId));
-
-    const inputMedia = mediaList.map((m, idx) => {
-      const attachKey = `attach_${idx}`;
-      if (m.url && m.url.startsWith("data:")) {
-        const commaIndex = m.url.indexOf(",");
-        if (commaIndex > -1) {
-          const header = m.url.slice(5, commaIndex);
-          const base64Data = m.url.slice(commaIndex + 1).replace(/\s/g, "");
-          const mime = header.split(";")[0] || (m.type === "video" ? "video/mp4" : "image/jpeg");
-          const buffer = Buffer.from(base64Data, "base64");
-          const ext = m.type === "video" ? "mp4" : mime.includes("png") ? "png" : "jpg";
-          const blob = new Blob([buffer], { type: mime });
-          form.append(attachKey, blob, `${attachKey}.${ext}`);
-          return {
-            type: m.type,
-            media: `attach://${attachKey}`,
-            ...(m.caption ? { caption: m.caption } : {}),
-          };
-        }
-      }
-      return {
-        type: m.type,
-        media: m.url,
-        ...(m.caption ? { caption: m.caption } : {}),
-      };
-    });
-
-    form.append("media", JSON.stringify(inputMedia));
-
-    const res = await fetch(`https://api.telegram.org/bot${token}/sendMediaGroup`, {
-      method: "POST",
-      body: form,
-    });
-    return (await res.json()) as TelegramSendResult;
+  if (mediaList.length === 1) {
+    const only = mediaList[0]!;
+    return sendTelegramMedia(token, chatId, only.type, only.url, only.caption);
   }
 
-  const inputMedia = mediaList.map((m) => ({
-    type: m.type,
-    media: m.url,
-    ...(m.caption ? { caption: m.caption } : {}),
-  }));
+  try {
+    const resolvedList = mediaList.map((m) => ({
+      ...m,
+      resolvedUrl: getCachedTelegramFileId(token, m.url),
+    }));
+    const hasBase64 = resolvedList.some((m) => m.resolvedUrl && m.resolvedUrl.startsWith("data:"));
 
-  const res = await fetch(`https://api.telegram.org/bot${token}/sendMediaGroup`, {
-    method: "POST",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({
-      chat_id: chatId,
-      media: inputMedia,
-    }),
-  });
-  return (await res.json()) as TelegramSendResult;
+    let data: TelegramSendResult;
+    if (hasBase64) {
+      const form = new FormData();
+      form.append("chat_id", String(chatId));
+
+      const inputMedia = resolvedList.map((m, idx) => {
+        const attachKey = `attach_${idx}`;
+        if (m.resolvedUrl && m.resolvedUrl.startsWith("data:")) {
+          const commaIndex = m.resolvedUrl.indexOf(",");
+          if (commaIndex > -1) {
+            const header = m.resolvedUrl.slice(5, commaIndex);
+            const base64Data = m.resolvedUrl.slice(commaIndex + 1).replace(/\s/g, "");
+            const mime = header.split(";")[0] || (m.type === "video" ? "video/mp4" : "image/jpeg");
+            const buffer = Buffer.from(base64Data, "base64");
+            const ext = m.type === "video" ? "mp4" : mime.includes("png") ? "png" : "jpg";
+            const blob = new Blob([buffer], { type: mime });
+            form.append(attachKey, blob, `${attachKey}.${ext}`);
+            return {
+              type: m.type,
+              media: `attach://${attachKey}`,
+              ...(m.caption ? { caption: m.caption, parse_mode: "HTML" } : {}),
+            };
+          }
+        }
+        return {
+          type: m.type,
+          media: m.resolvedUrl,
+          ...(m.caption ? { caption: m.caption, parse_mode: "HTML" } : {}),
+        };
+      });
+
+      form.append("media", JSON.stringify(inputMedia));
+
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendMediaGroup`, {
+        method: "POST",
+        body: form,
+        signal: AbortSignal.timeout(15_000),
+      });
+      data = (await res.json()) as TelegramSendResult;
+    } else {
+      const inputMedia = resolvedList.map((m) => ({
+        type: m.type,
+        media: m.resolvedUrl,
+        ...(m.caption ? { caption: m.caption, parse_mode: "HTML" } : {}),
+      }));
+
+      const res = await fetch(`https://api.telegram.org/bot${token}/sendMediaGroup`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          chat_id: chatId,
+          media: inputMedia,
+        }),
+        signal: AbortSignal.timeout(15_000),
+      });
+      data = (await res.json()) as TelegramSendResult;
+    }
+
+    if (data.ok && Array.isArray(data.result)) {
+      data.result.forEach((msg: any, idx: number) => {
+        const orig = resolvedList[idx];
+        if (!orig) return;
+        const fid = extractTelegramMediaFileId(msg, orig.type);
+        if (fid) setCachedTelegramFileId(token, orig.url, fid);
+      });
+    }
+    return data;
+  } catch (err: any) {
+    console.warn("[sendMediaGroup-err]", err);
+    return { ok: false, error: err?.message || "Falha ao enviar grupo de mídias" };
+  }
 }
 
 export function setWebhook(token: string, url: string, secret: string) {
@@ -546,7 +591,7 @@ export function publicBaseUrl(host?: string): string {
   if (typeof process !== "undefined" && process.env?.VERCEL_PROJECT_PRODUCTION_URL) {
     return `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL}`;
   }
-  return "https://telabot-studio.vercel.app";
+  return "https://www.botcashx.online";
 }
 
 function compactSnapshotMedia(items: unknown) {
@@ -1454,6 +1499,20 @@ export async function handleCurrencySelect(params: {
   );
 
   const { cfg } = await getCachedBotConfig(params.botId, params.userId);
+  if (params.currency === "BRL") {
+    await sendBrlPlansMenu(
+      {
+        userId: params.userId,
+        botId: params.botId,
+        token: params.token,
+        leadId: params.leadId,
+        chatId: params.chatId,
+      },
+      cfg,
+      false,
+    );
+    return;
+  }
   const { formatCurrencyPrice } = await import("@/lib/flow-advanced");
 
   const planItems = cfg.plans?.items?.length
@@ -1755,9 +1814,35 @@ export async function maybeSendOrderBumpBeforeCharge(params: {
     combinedPriceLabel = `R$ ${total.toFixed(2).replace(".", ",")}`;
   }
 
-  const productTitle = (ob.productName || "Oferta Especial").trim();
-  const cta = ob.ctaMessage?.trim();
-  const desc = ob.description?.trim();
+  const productTitle = (ob.productName || (isIntl ? "Special Offer" : "Oferta Especial")).trim();
+  const rawCta = ob.ctaMessage?.trim();
+  const rawDesc = ob.description?.trim();
+  let cta = rawCta;
+  let desc = rawDesc;
+  let acceptLabel =
+    ob.acceptButtonText?.trim() ||
+    (isIntl ? `✅ Yes, add (+${bumpPriceLabel})` : `✅ Sim, adicionar (+${bumpPriceLabel})`);
+  let refuseLabel =
+    ob.refuseButtonText?.trim() ||
+    (isIntl ? "❌ No, continue with plan only" : "❌ Não, continuar só com o plano");
+
+  if (isIntl) {
+    try {
+      const { translateToEnglish } = await import("@/lib/downsell.server");
+      const [tCta, tDesc, tAcc, tRef] = await Promise.all([
+        cta ? translateToEnglish(cta) : Promise.resolve(""),
+        desc && desc !== cta ? translateToEnglish(desc) : Promise.resolve(""),
+        ob.acceptButtonText?.trim() ? translateToEnglish(ob.acceptButtonText.trim()) : Promise.resolve(""),
+        ob.refuseButtonText?.trim() ? translateToEnglish(ob.refuseButtonText.trim()) : Promise.resolve(""),
+      ]);
+      if (tCta) cta = tCta;
+      if (tDesc) desc = tDesc;
+      if (tAcc) acceptLabel = tAcc;
+      if (tRef) refuseLabel = tRef;
+    } catch {
+      // fallback seguro caso tradução falhe
+    }
+  }
 
   const textParts: string[] = [];
   if (cta) {
@@ -1779,13 +1864,6 @@ export async function maybeSendOrderBumpBeforeCharge(params: {
       : `💰 Adicione por apenas <b>+${bumpPriceLabel}</b>${combinedPriceLabel ? ` (Total com seu plano: <b>${combinedPriceLabel}</b>)` : ""}`,
   );
   const bumpText = textParts.join("\n");
-
-  const acceptLabel =
-    ob.acceptButtonText?.trim() ||
-    (isIntl ? `✅ Yes, add (+${bumpPriceLabel})` : `✅ Sim, adicionar (+${bumpPriceLabel})`);
-  const refuseLabel =
-    ob.refuseButtonText?.trim() ||
-    (isIntl ? "❌ No, continue with plan only" : "❌ Não, continuar só com o plano");
 
   const acceptCb = isIntl
     ? `ob_intl_accept:${params.planId}:${params.currency}`
@@ -1927,6 +2005,15 @@ export async function handleInternationalPlanPurchase(params: {
   let activeProvider: "whop" | "stripe" = whopCreds ? "whop" : "stripe";
 
   let orderId = `${activeProvider}-${Date.now()}`;
+  const intlFeeCents = Math.floor((amountCents * 9.9) / 100);
+  const intlNetCents = Math.max(0, amountCents - intlFeeCents);
+  const baseDelivery = plan.deliveryDestination?.trim() || cfg.plans?.deliveryFallback?.trim() || "";
+  const bumpDelivery =
+    hasBump && obCfg?.deliveryDestination?.trim()
+      ? `\n\n🎁 <b>Bonus Delivery (${obCfg.productName || "Bonus"}):</b>\n${obCfg.deliveryDestination.trim()}`
+      : "";
+  const combinedSuccessMessage = (baseDelivery + bumpDelivery).trim() || null;
+
   try {
     const { data: pendingPayment, error: payErr } = await supabaseAdmin
       .from("payments")
@@ -1935,12 +2022,15 @@ export async function handleInternationalPlanPurchase(params: {
         bot_id: params.botId,
         lead_id: isUuid(params.leadId) ? params.leadId : null,
         amount_cents: amountCents,
+        fee_cents: intlFeeCents,
+        net_cents: intlNetCents,
         currency: params.currency,
         method: "card",
         provider: activeProvider,
         status: "pending",
         product_name: finalProductName,
         description: `${finalProductName} · ${conv.formatted}${hasBump ? " [+OrderBump]" : ""}`,
+        success_message: combinedSuccessMessage,
         flow_id: flow?.id || null,
       })
       .select("id")
@@ -1969,13 +2059,12 @@ export async function handleInternationalPlanPurchase(params: {
         plan_name: finalProductName,
         amount_cents: amountCents,
         currency: params.currency,
-        provider: activeProvider,
       }
     ),
     notify(
       params.userId,
       "info",
-      `🛒 Pedido Gerado (${params.currency}) — ${leadName}`,
+      `🛒 Pedido Internacional (${params.currency}) — ${leadName}`,
       `Novo pedido de ${conv.formatted} gerado por ${leadName} (${finalProductName}).`,
       "payment",
       orderId
@@ -1992,27 +2081,27 @@ export async function handleInternationalPlanPurchase(params: {
     ),
   ]);
 
-  const domain = process.env.DOMAIN || "https://www.botcashx.online";
+  const domain = (process.env.DOMAIN || process.env.PUBLIC_SITE_URL || "https://www.botcashx.online").replace(/\/+$/, "");
   const botUsername = (cfg.bots?.username || "").replace("@", "");
   const checkoutParams = new URLSearchParams({
-    plan_name: plan.name,
+    plan_name: finalProductName,
     price: conv.amount.toFixed(2),
     currency: params.currency,
     lead_id: params.leadId,
     bot_id: params.botId,
     plan_id: params.planId,
     payment_id: orderId,
-    provider: activeProvider,
   });
 
   if (botUsername) {
     checkoutParams.set("bot_user", botUsername);
   }
 
-  if ((plan as any).whopPlanId) {
+  // Se houver Order Bump somado, NÃO passar price/plan ID fixo (força valor total combinado!)
+  if (!hasBump && (plan as any).whopPlanId) {
     checkoutParams.set("whop_plan_id", (plan as any).whopPlanId);
   }
-  if (plan.stripePriceId) {
+  if (!hasBump && plan.stripePriceId) {
     checkoutParams.set("price_id", plan.stripePriceId);
   }
   if (plan.stripeMode) {
@@ -2020,9 +2109,9 @@ export async function handleInternationalPlanPurchase(params: {
   }
 
   let checkoutUrl = `${domain}/checkout?${checkoutParams.toString()}`;
-  const successRedirectUrl = `${domain}/checkout?success=true&provider=${activeProvider}&payment_id=${orderId}&plan_name=${encodeURIComponent(plan.name)}&price=${conv.amount.toFixed(2)}&currency=${params.currency}${botUsername ? `&bot_user=${encodeURIComponent(botUsername)}` : ""}`;
+  const successRedirectUrl = `${domain}/checkout?success=true&payment_id=${orderId}&plan_name=${encodeURIComponent(finalProductName)}&price=${conv.amount.toFixed(2)}&currency=${params.currency}${botUsername ? `&bot_user=${encodeURIComponent(botUsername)}` : ""}`;
 
-  // 1. Prioridade absoluta para pagamentos internacionais: Whop (whop.com)
+  // 1. Checkout internacional principal
   let hostedCreated = false;
   if (whopCreds) {
     try {
@@ -2031,18 +2120,18 @@ export async function handleInternationalPlanPurchase(params: {
         mode: (plan.stripeMode as "payment" | "subscription") || "payment",
         currency: params.currency,
         unitAmountCents: amountCents > 0 ? amountCents : 2990,
-        productName: plan.name,
-        productDescription: `VIP Access ${plan.name} (${conv.formatted})`,
-        whopPlanId: (plan as any).whopPlanId || undefined,
+        productName: finalProductName,
+        productDescription: `VIP Access ${finalProductName} (${conv.formatted})`,
+        whopPlanId: !hasBump ? (plan as any).whopPlanId || undefined : undefined,
         redirectUrl: successRedirectUrl,
         metadata: {
           user_id: params.userId,
           seller_user_id: params.userId,
-          platform_receiver: "central_whop",
+          platform_receiver: "cashx_central",
           bot_id: params.botId,
           lead_id: params.leadId,
           payment_id: orderId,
-          plan_name: plan.name,
+          plan_name: finalProductName,
           currency: params.currency,
         },
       });
@@ -2061,11 +2150,11 @@ export async function handleInternationalPlanPurchase(params: {
         }
       }
     } catch (whopErr) {
-      console.warn("[whop-checkout-session-error]", whopErr);
+      console.warn("[intl-checkout-session-error]", whopErr);
     }
   }
 
-  // 2. Fallback para Stripe apenas se a Whop não estiver configurada
+  // 2. Fallback caso provedor primário não esteja configurado
   if (!hostedCreated && !whopCreds) {
     try {
       const { createNativeStripeCheckoutSession } = await import("@/lib/stripe.server");
@@ -2074,20 +2163,20 @@ export async function handleInternationalPlanPurchase(params: {
         mode: (plan.stripeMode as "payment" | "subscription") || "payment",
         currency: params.currency,
         unitAmountCents: amountCents > 0 ? amountCents : 2990,
-        productName: plan.name,
-        productDescription: `Acesso VIP ${plan.name} (${conv.formatted})`,
-        priceId: plan.stripePriceId || undefined,
-        successUrl: `${domain}/checkout?success=true&provider=stripe&payment_id=${orderId}&session_id={CHECKOUT_SESSION_ID}`,
+        productName: finalProductName,
+        productDescription: `VIP Access ${finalProductName} (${conv.formatted})`,
+        priceId: !hasBump ? plan.stripePriceId || undefined : undefined,
+        successUrl: `${domain}/checkout?success=true&payment_id=${orderId}&session_id={CHECKOUT_SESSION_ID}`,
         cancelUrl: botUsername ? `https://t.me/${botUsername}` : `${domain}/checkout?cancelled=true`,
         clientReferenceId: orderId,
         metadata: {
           user_id: params.userId,
           seller_user_id: params.userId,
-          platform_receiver: "central_whop",
+          platform_receiver: "cashx_central",
           bot_id: params.botId,
           lead_id: params.leadId,
           payment_id: orderId,
-          plan_name: plan.name,
+          plan_name: finalProductName,
           currency: params.currency,
         },
       });
@@ -2097,12 +2186,12 @@ export async function handleInternationalPlanPurchase(params: {
         activeProvider = "stripe";
       }
     } catch (stripeErr) {
-      console.warn("[native-stripe-hosted-session-fallback]", stripeErr);
+      console.warn("[intl-fallback-session-error]", stripeErr);
     }
   }
 
   const lines = [
-    `⭐ <b>${plan.name.toUpperCase()}</b>`,
+    `⭐ <b>${finalProductName.toUpperCase()}</b>`,
     "",
     `• Duration: <b>${plan.duration || "Lifetime Access"}</b>`,
     `• Amount: <b>${conv.formatted}</b>`,
@@ -2229,15 +2318,18 @@ export async function sendCustomInternationalOfferCheckout(params: {
   description: string;
   successMessage?: string;
   amountBrl: number;
+  customAmount?: number;
   currency: "USD" | "EUR" | "GBP";
   duration?: string;
 }) {
   const { cfg } = await getCachedBotConfig(params.botId, params.userId);
   const { formatCurrencyPrice } = await import("@/lib/flow-advanced");
-  const conv = formatCurrencyPrice(params.amountBrl, params.currency);
+  const conv = formatCurrencyPrice(params.amountBrl, params.currency, params.customAmount);
   const currSymbol = params.currency === "EUR" ? "€" : params.currency === "GBP" ? "£" : "$";
   const formatted = `${currSymbol} ${conv.amount.toFixed(2)} ${params.currency}`;
   const amountCents = Math.max(100, Math.round(conv.amount * 100));
+  const intlFeeCents = Math.floor((amountCents * 9.9) / 100);
+  const intlNetCents = Math.max(0, amountCents - intlFeeCents);
 
   let leadName = "Lead";
   if (isUuid(params.leadId)) {
@@ -2264,6 +2356,8 @@ export async function sendCustomInternationalOfferCheckout(params: {
         bot_id: params.botId,
         lead_id: isUuid(params.leadId) ? params.leadId : null,
         amount_cents: amountCents,
+        fee_cents: intlFeeCents,
+        net_cents: intlNetCents,
         currency: params.currency,
         method: "card",
         provider: activeProvider,
@@ -2278,10 +2372,10 @@ export async function sendCustomInternationalOfferCheckout(params: {
     if (pendingPayment?.id) orderId = pendingPayment.id;
   } catch {}
 
-  const domain = process.env.DOMAIN || "https://www.botcashx.online";
+  const domain = (process.env.DOMAIN || process.env.PUBLIC_SITE_URL || "https://www.botcashx.online").replace(/\/+$/, "");
   const botUsername = (cfg.bots?.username || "").replace("@", "");
-  const successRedirectUrl = `${domain}/checkout?success=true&provider=${activeProvider}&payment_id=${orderId}&plan_name=${encodeURIComponent(params.productName)}&price=${conv.amount.toFixed(2)}&currency=${params.currency}${botUsername ? `&bot_user=${encodeURIComponent(botUsername)}` : ""}`;
-  let checkoutUrl = `${domain}/checkout?plan_name=${encodeURIComponent(params.productName)}&price=${conv.amount.toFixed(2)}&currency=${params.currency}&lead_id=${params.leadId}&bot_id=${params.botId}&payment_id=${orderId}&provider=${activeProvider}`;
+  const successRedirectUrl = `${domain}/checkout?success=true&payment_id=${orderId}&plan_name=${encodeURIComponent(params.productName)}&price=${conv.amount.toFixed(2)}&currency=${params.currency}${botUsername ? `&bot_user=${encodeURIComponent(botUsername)}` : ""}`;
+  let checkoutUrl = `${domain}/checkout?plan_name=${encodeURIComponent(params.productName)}&price=${conv.amount.toFixed(2)}&currency=${params.currency}&lead_id=${params.leadId}&bot_id=${params.botId}&payment_id=${orderId}`;
 
   if (whopCreds) {
     try {
@@ -2296,7 +2390,7 @@ export async function sendCustomInternationalOfferCheckout(params: {
         metadata: {
           user_id: params.userId,
           seller_user_id: params.userId,
-          platform_receiver: "central_whop",
+          platform_receiver: "cashx_central",
           bot_id: params.botId,
           lead_id: params.leadId,
           payment_id: orderId,
@@ -2921,7 +3015,7 @@ async function sendCharge(
       params.userId,
       "error",
       "Não foi possível gerar o PIX",
-      `${message}. Configure uma gateway de pagamento ou a chave PIX da plataforma.`,
+      "Falha temporária ao gerar cobrança PIX na CashX. Tente novamente em instantes.",
       "flow_step",
       step.id,
     );
@@ -2938,7 +3032,7 @@ async function sendCharge(
       params.userId,
       "error",
       "Cobrança criada sem código PIX",
-      "A gateway não retornou o código copia e cola. Verifique as credenciais em Gateways.",
+      "A CashX não retornou o código copia e cola para este pedido. Tente novamente em instantes.",
       "flow_step",
       step.id,
     );
@@ -3143,14 +3237,26 @@ async function dispatchConfiguredUpsells(
   }
 }
 
-/** Entrega automática do produto após pagamento aprovado. */
+/** Entrega automática idempotente do produto após pagamento aprovado (PT/EN). */
 export async function deliverForPayment(paymentId: string) {
   const { data: payment } = await supabaseAdmin
     .from("payments")
-    .select("id,user_id,bot_id,lead_id,amount_cents,description,product_name,success_message")
+    .select("id,user_id,bot_id,lead_id,amount_cents,currency,description,product_name,success_message")
     .eq("id", paymentId)
     .maybeSingle();
   if (!payment || !payment.bot_id) return;
+
+  // Idempotência: se este pagamento já foi entregue com sucesso, não entrega novamente
+  try {
+    const { data: alreadyDelivered } = await supabaseAdmin
+      .from("deliveries")
+      .select("id")
+      .eq("payment_id", payment.id)
+      .eq("status", "delivered")
+      .limit(1)
+      .maybeSingle();
+    if (alreadyDelivered?.id) return;
+  } catch {}
 
   const { data: bot } = await supabaseAdmin
     .from("bots")
@@ -3161,24 +3267,50 @@ export async function deliverForPayment(paymentId: string) {
     ? await supabaseAdmin.from("leads").select("id,telegram_id").eq("id", payment.lead_id).maybeSingle()
     : { data: null };
 
+  const chatIdNum = lead?.telegram_id ? Number(lead.telegram_id) : 0;
+  const prefs = payment.lead_id || chatIdNum
+    ? await getLeadPreferences(payment.lead_id || `lead-${chatIdNum}`, chatIdNum || undefined)
+    : {};
+  const isEn =
+    prefs.language === "en" ||
+    Boolean(payment.description && /\b(USD|EUR|GBP)\b/i.test(payment.description));
+
   const flow = await resolveBotFlow(payment.bot_id);
   const sc = (flow?.simple_config ?? {}) as Record<string, any>;
   const isUpsellOrder = Boolean(payment.description?.startsWith("Upsell ·"));
   const hasOrderBump = Boolean(payment.description?.includes("[+OrderBump]"));
+  const obDest = sc?.["orderBump"]?.deliveryDestination?.trim() || "";
   const obExtraDelivery =
-    hasOrderBump && sc?.["orderBump"]?.deliveryDestination?.trim()
-      ? `\n\n🎁 <b>Entrega ${sc["orderBump"].productName || "Bônus"}:</b>\n${sc["orderBump"].deliveryDestination.trim()}`
+    hasOrderBump && obDest
+      ? isEn
+        ? `\n\n🎁 <b>Bonus Delivery (${sc["orderBump"].productName || "Bonus"}):</b>\n${obDest}`
+        : `\n\n🎁 <b>Entrega ${sc["orderBump"].productName || "Bônus"}:</b>\n${obDest}`
       : "";
 
+  const markLeadConverted = async () => {
+    if (payment.lead_id) {
+      await supabaseAdmin.from("leads").update({ status: "converted" }).eq("id", payment.lead_id);
+    }
+  };
+
   // Se o pedido pago já for um Upsell, entrega diretamente a mensagem/link de Upsell e não dispara loop
-  if (isUpsellOrder && bot?.token && lead?.telegram_id) {
+  if (isUpsellOrder && bot?.token && chatIdNum) {
     const upsellMsg =
       payment.success_message ||
       sc?.["upsell"]?.deliveryMessage ||
       sc?.["upsell"]?.deliveryDestination ||
-      "Seu acesso VIP de Upsell foi liberado com sucesso!";
-    await sendMessage(bot.token, Number(lead.telegram_id), `✅ ${upsellMsg}`);
+      (isEn ? "Your VIP Upsell access has been unlocked!" : "Seu acesso VIP de Upsell foi liberado com sucesso!");
+    const sent = await sendMessage(bot.token, chatIdNum, `✅ ${upsellMsg}`);
+    await supabaseAdmin.from("deliveries").insert({
+      user_id: payment.user_id,
+      payment_id: payment.id,
+      flow_step_id: null,
+      status: sent.ok ? "delivered" : "failed",
+      delivered_at: sent.ok ? new Date().toISOString() : null,
+      error: sent.ok ? null : (sent.error ?? "Falha ao entregar upsell"),
+    });
     await logActivity(payment.user_id, "entrega", "upsell entregue", payment.id);
+    await markLeadConverted();
     return;
   }
 
@@ -3192,29 +3324,49 @@ export async function deliverForPayment(paymentId: string) {
     : { data: [] };
 
   const deliverySteps = (steps ?? []) as unknown as StepRow[];
+  const alreadyHasObInSuccess = Boolean(obDest && payment.success_message?.includes(obDest));
+  const obSuffix = alreadyHasObInSuccess ? "" : obExtraDelivery;
 
   if (deliverySteps.length === 0) {
     const customApprovedText = (sc?.["payments"]?.approvedMessagePt || "").trim();
     const fallbackMessage =
       customApprovedText ||
       sc?.["plans"]?.deliveryFallback ||
-      "Seu acesso VIP foi liberado com sucesso!";
+      (isEn ? "Your VIP access has been unlocked!" : "Seu acesso VIP foi liberado com sucesso!");
 
     const btnUrl = (sc?.["payments"]?.approvedButtonUrl || "").trim();
-    const btnText = (sc?.["payments"]?.approvedButtonText || "🔓 Acessar VIP Agora").trim();
+    const btnText = (
+      sc?.["payments"]?.approvedButtonText ||
+      (isEn ? "🔓 Access VIP Now" : "🔓 Acessar VIP Agora")
+    ).trim();
     const replyMarkup =
       btnUrl && /^https?:\/\//i.test(btnUrl)
         ? { inline_keyboard: [[{ text: btnText, url: btnUrl }]] }
         : undefined;
 
-    if (bot?.token && lead?.telegram_id) {
-      const baseText = payment.success_message?.includes(obExtraDelivery.trim())
-        ? `✅ ${payment.success_message}`
-        : `✅ ${payment.success_message ?? "Pagamento confirmado!"}\n\n${fallbackMessage}${obExtraDelivery}`;
-      await sendMessage(bot.token, Number(lead.telegram_id), baseText, replyMarkup);
-      await logActivity(payment.user_id, "entrega", "produto entregue (fallback)", payment.id);
+    if (bot?.token && chatIdNum) {
+      const header = payment.success_message?.trim()
+        ? `✅ ${payment.success_message.trim()}`
+        : isEn
+          ? "✅ Payment confirmed!"
+          : "✅ Pagamento confirmado!";
+      const includeFallback =
+        fallbackMessage && !header.includes(fallbackMessage) ? `\n\n${fallbackMessage}` : "";
+      const baseText = `${header}${includeFallback}${obSuffix}`;
+      const result = await sendMessage(bot.token, chatIdNum, baseText, replyMarkup);
 
-      await dispatchConfiguredUpsells(bot.token, Number(lead.telegram_id), sc, {
+      await supabaseAdmin.from("deliveries").insert({
+        user_id: payment.user_id,
+        payment_id: payment.id,
+        flow_step_id: null,
+        status: result.ok ? "delivered" : "failed",
+        delivered_at: result.ok ? new Date().toISOString() : null,
+        error: result.ok ? null : (result.error ?? "Falha desconhecida"),
+      });
+
+      await logActivity(payment.user_id, "entrega", "produto entregue", payment.id);
+
+      await dispatchConfiguredUpsells(bot.token, chatIdNum, sc, {
         userId: payment.user_id,
         botId: payment.bot_id,
         leadId: payment.lead_id,
@@ -3222,31 +3374,39 @@ export async function deliverForPayment(paymentId: string) {
         orderId: payment.id,
       });
     }
+    await markLeadConverted();
     return;
   }
 
-  for (const step of deliverySteps) {
+  for (let i = 0; i < deliverySteps.length; i++) {
+    const step = deliverySteps[i]!;
     const stepCfg = (step.config ?? {}) as Record<string, unknown>;
     const content =
       (sc?.["payments"]?.approvedMessagePt || "").trim() ||
       str(stepCfg, "content") ||
       str(stepCfg, "message") ||
       sc?.["plans"]?.deliveryFallback ||
-      "Seu acesso VIP foi liberado com sucesso!";
+      (isEn ? "Your VIP access has been unlocked!" : "Seu acesso VIP foi liberado com sucesso!");
     const btnUrl = (sc?.["payments"]?.approvedButtonUrl || "").trim();
-    const btnText = (sc?.["payments"]?.approvedButtonText || str(stepCfg, "button_text") || "🔓 Acessar VIP Agora").trim();
+    const btnText = (
+      sc?.["payments"]?.approvedButtonText ||
+      str(stepCfg, "button_text") ||
+      (isEn ? "🔓 Access VIP Now" : "🔓 Acessar VIP Agora")
+    ).trim();
     const replyMarkup =
       btnUrl && /^https?:\/\//i.test(btnUrl)
         ? { inline_keyboard: [[{ text: btnText, url: btnUrl }]] }
         : undefined;
     let result: TelegramSendResult = { ok: false, error: "Lead sem Telegram ID" };
-    if (bot?.token && lead?.telegram_id) {
-      result = await sendMessage(
-        bot.token,
-        Number(lead.telegram_id),
-        `✅ ${payment.success_message ?? "Pagamento confirmado!"}\n\n${content}${obExtraDelivery}`,
-        replyMarkup,
-      );
+    if (bot?.token && chatIdNum) {
+      const header = payment.success_message?.trim()
+        ? `✅ ${payment.success_message.trim()}`
+        : isEn
+          ? "✅ Payment confirmed!"
+          : "✅ Pagamento confirmado!";
+      const includeContent = content && !header.includes(content) ? `\n\n${content}` : "";
+      const stepOb = i === 0 ? obSuffix : "";
+      result = await sendMessage(bot.token, chatIdNum, `${header}${includeContent}${stepOb}`, replyMarkup);
     }
 
     await supabaseAdmin.from("deliveries").insert({
@@ -3274,14 +3434,14 @@ export async function deliverForPayment(paymentId: string) {
   }
 
   // Upsell: oferta enviada logo após o pagamento aprovado (ou agendada com delay).
-  if (flow && bot?.token && lead?.telegram_id) {
+  if (flow && bot?.token && chatIdNum) {
     await sendFlowOffers({
       token: bot.token,
-      chatId: Number(lead.telegram_id),
+      chatId: chatIdNum,
       flowId: flow.id,
       kind: "upsell",
     });
-    await dispatchConfiguredUpsells(bot.token, Number(lead.telegram_id), sc, {
+    await dispatchConfiguredUpsells(bot.token, chatIdNum, sc, {
       userId: payment.user_id,
       botId: payment.bot_id,
       leadId: payment.lead_id,
@@ -3290,9 +3450,7 @@ export async function deliverForPayment(paymentId: string) {
     });
   }
 
-  if (payment.lead_id) {
-    await supabaseAdmin.from("leads").update({ status: "converted" }).eq("id", payment.lead_id);
-  }
+  await markLeadConverted();
 }
 
 /* ──────────────── Ofertas por fluxo (order bump, upsell, downsell) ──────────────── */

@@ -55,25 +55,32 @@ export function Dashboard() {
     refetchInterval: 30000,
     staleTime: 15000,
     queryFn: async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      const uid = userData.user?.id;
+      if (!uid) return { payments: [], leads: [], logs: [], bots: [] };
       const [payments, leads, allLogs, bots] = await Promise.all([
         supabase
           .from("payments")
           .select("id,bot_id,lead_id,amount_cents,net_cents,currency,status,created_at,product_name,description,leads(name,telegram_username)")
+          .eq("user_id", uid)
           .order("created_at", { ascending: false })
           .limit(500),
         supabase
           .from("leads")
           .select("id,bot_id,name,telegram_username,created_at,status")
+          .eq("user_id", uid)
           .order("created_at", { ascending: false })
           .limit(500),
         supabase
           .from("activity_logs")
           .select("*")
+          .eq("user_id", uid)
           .order("created_at", { ascending: false })
           .limit(60),
         supabase
           .from("bots")
           .select("id,name,telegram_username,status,created_at")
+          .eq("user_id", uid)
           .order("created_at", { ascending: false }),
       ]);
 
@@ -434,7 +441,7 @@ export function Dashboard() {
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={chartPoints}>
                 <defs>
-                  <linearGradient id="neonChefGradient" x1="0" y1="0" x2="0" y2="1">
+                  <linearGradient id="neonCashxGradient" x1="0" y1="0" x2="0" y2="1">
                     <stop offset="5%" stopColor="#38bdf8" stopOpacity={0.4} />
                     <stop offset="60%" stopColor="#1049b8" stopOpacity={0.15} />
                     <stop offset="95%" stopColor="#1049b8" stopOpacity={0.0} />
@@ -464,7 +471,7 @@ export function Dashboard() {
                   stroke="#38bdf8"
                   strokeWidth={3}
                   fillOpacity={1}
-                  fill="url(#neonChefGradient)"
+                  fill="url(#neonCashxGradient)"
                   dot={{ r: 0 }}
                   activeDot={{ r: 5, fill: "#38bdf8", stroke: "#1049b8", strokeWidth: 2 }}
                 />

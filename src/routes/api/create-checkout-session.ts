@@ -84,6 +84,31 @@ async function buildHostedInternationalSession(input: CheckoutInput) {
 
       if (pendingPayment?.id) {
         paymentId = pendingPayment.id;
+        // Garante notificação + Web Push imediato para vendas internacionais criadas pela rota de checkout
+        try {
+          const [{ notify, logActivity }, { formatAmountWithCurrency }] = await Promise.all([
+            import("@/lib/telegram.server"),
+            import("@/lib/finance.server"),
+          ]);
+          const formatted = formatAmountWithCurrency(amountCents, currency);
+          await Promise.allSettled([
+            notify(
+              userId,
+              "info",
+              `🛒 Pedido Internacional (${currency}) Gerado`,
+              `Novo pedido de ${formatted} aguardando pagamento (${planName}).`,
+              "payment",
+              paymentId,
+            ),
+            logActivity(
+              userId,
+              "pagamento",
+              `Pedido Internacional (${currency}) gerado · ${planName} (${formatted})`,
+              paymentId,
+              { plan_name: planName, amount_cents: amountCents, currency },
+            ),
+          ]);
+        } catch {}
       }
     } catch (initErr) {
       console.warn("[intl-init-payment-warning]", initErr);
@@ -92,13 +117,13 @@ async function buildHostedInternationalSession(input: CheckoutInput) {
 
   const domain = (
     process.env.DOMAIN ||
+    process.env.PUBLIC_SITE_URL ||
     input.origin ||
-    "https://telabot-studio.vercel.app"
+    "https://www.botcashx.online"
   ).replace(/\/+$/, "");
 
   const successParams = new URLSearchParams({
     success: "true",
-    provider: chosenProvider,
     plan_name: planName,
     price: (amountCents / 100).toFixed(2),
     currency,
@@ -181,7 +206,7 @@ export const Route = createFileRoute("/api/create-checkout-session")({
         } catch (error: any) {
           console.error("[intl-checkout-session-get-error]", error);
           return Response.json(
-            { error: error?.message || "Failed to create international checkout session" },
+            { error: "Não foi possível iniciar o checkout CashX no momento." },
             { status: 500 },
           );
         }
@@ -208,11 +233,11 @@ export const Route = createFileRoute("/api/create-checkout-session")({
             origin: url.origin,
           });
 
-          return Response.json({ url: session.url, id: session.id, provider: session.provider });
+          return Response.json({ url: session.url, id: session.id });
         } catch (error: any) {
           console.error("[intl-checkout-session-post-error]", error);
           return Response.json(
-            { error: error?.message || "Failed to create international checkout session" },
+            { error: "Não foi possível iniciar o checkout CashX no momento." },
             { status: 500 },
           );
         }

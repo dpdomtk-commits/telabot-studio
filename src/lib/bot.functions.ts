@@ -102,6 +102,7 @@ export const enableBotWebhook = createServerFn({ method: "POST" })
       .from("bots")
       .select("id,user_id,name,token,webhook_secret")
       .eq("id", data.botId)
+      .eq("user_id", context.userId)
       .maybeSingle();
     const bot =
       authBot.data ??
@@ -110,6 +111,7 @@ export const enableBotWebhook = createServerFn({ method: "POST" })
           .from("bots")
           .select("id,user_id,name,token,webhook_secret")
           .eq("id", data.botId)
+          .eq("user_id", context.userId)
           .maybeSingle()
       ).data;
     if (!bot) return { ok: false, message: "Bot não encontrado" };
@@ -148,6 +150,7 @@ export const disableBotWebhook = createServerFn({ method: "POST" })
       .from("bots")
       .select("id,name,token")
       .eq("id", data.botId)
+      .eq("user_id", context.userId)
       .maybeSingle();
     const bot =
       authBot.data ??
@@ -156,6 +159,7 @@ export const disableBotWebhook = createServerFn({ method: "POST" })
           .from("bots")
           .select("id,name,token")
           .eq("id", data.botId)
+          .eq("user_id", context.userId)
           .maybeSingle()
       ).data;
     if (!bot) return { ok: false, message: "Bot não encontrado" };
@@ -186,6 +190,7 @@ export const syncBotWebhookAndInfo = createServerFn({ method: "POST" })
       .from("bots")
       .select("id,user_id,name,token,webhook_secret")
       .eq("id", data.botId)
+      .eq("user_id", context.userId)
       .maybeSingle();
     const bot =
       authBot.data ??
@@ -194,13 +199,16 @@ export const syncBotWebhookAndInfo = createServerFn({ method: "POST" })
           .from("bots")
           .select("id,user_id,name,token,webhook_secret")
           .eq("id", data.botId)
+          .eq("user_id", context.userId)
           .maybeSingle()
       ).data;
     if (!bot || !bot.token) return { ok: false, message: "Bot não encontrado" };
 
     let tgUser: { id: number; username?: string; first_name?: string } | undefined;
     try {
-      const res = await fetch(`https://api.telegram.org/bot${bot.token}/getMe`);
+      const res = await fetch(`https://api.telegram.org/bot${bot.token}/getMe`, {
+        signal: AbortSignal.timeout(8_000),
+      });
       const json = (await res.json()) as {
         ok: boolean;
         description?: string;
@@ -307,7 +315,7 @@ export const syncAllUserBotsWebhooks = createServerFn({ method: "POST" })
     return { ok: true, synced };
   });
 
-/** Atualiza a situação de um pagamento PIX (dono ou admin) e dispara a entrega. */
+/** Atualiza a situação de um pagamento (somente administrador da plataforma). */
 export const updatePaymentStatus = createServerFn({ method: "POST" })
   .middleware([requireSupabaseAuth])
   .validator((data: unknown) => paymentSchema.parse(data))
@@ -319,41 +327,27 @@ export const updatePaymentStatus = createServerFn({ method: "POST" })
       _role: "admin",
     });
 
-    const { data: payment } = await context.supabase
+    if (!isAdmin) {
+      return { ok: false, message: "Apenas administradores podem alterar o status manualmente." };
+    }
+
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: payment } = await supabaseAdmin
       .from("payments")
       .select("id,user_id,status,amount_cents,description")
       .eq("id", data.paymentId)
       .maybeSingle();
     if (!payment) return { ok: false, message: "Pagamento não encontrado" };
-    if (!isAdmin && payment.user_id !== context.userId) {
-      return { ok: false, message: "Sem permissão" };
-    }
 
     if (data.status === "approved") {
       if (payment.status === "approved") return { ok: true, message: "Pagamento já aprovado" };
-      const { creditPayment } = await import("@/lib/finance.server");
-      const credited = await creditPayment(payment.id);
-      if (!credited.ok) return { ok: false, message: credited.message || "Falha ao creditar" };
-      if (!credited.duplicate) {
-        const { applyGatewaySplits } = await import("@/lib/payments/gateways.server");
-        await applyGatewaySplits(payment.id);
-      }
-
-
-      await logActivity(payment.user_id, "pagamento", "situação alterada para approved", payment.id);
-      await notify(
-        payment.user_id,
-        "success",
-        "Pagamento recebido",
-        `${payment.description ?? "Cobrança"} · R$ ${(payment.amount_cents / 100).toFixed(2).replace(".", ",")} creditado na carteira`,
-        "payment",
-        payment.id,
-      );
-      if (!credited.duplicate) await deliverForPayment(payment.id);
+      const { approvePayment } = await import("@/lib/finance.server");
+      const res = await approvePayment(payment.id);
+      if (!res.ok) return { ok: false, message: res.message || "Falha ao confirmar pagamento" };
+      await logActivity(payment.user_id, "pagamento", "situação alterada manualmente para approved", payment.id);
       return { ok: true, message: "Pagamento confirmado" };
     }
 
-    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { error } = await supabaseAdmin
       .from("payments")
       .update({ status: data.status, paid_at: null })
@@ -362,42 +356,5 @@ export const updatePaymentStatus = createServerFn({ method: "POST" })
 
     await logActivity(payment.user_id, "pagamento", `situação alterada para ${data.status}`, payment.id);
     return { ok: true, message: "Situação atualizada" };
-  });
-
-const registerAccountSchema = z.object({
-  name: z.string().trim().min(2).max(100),
-  email: z.string().trim().email().max(255),
-  password: z.string().min(8).max(72),
-});
-
-export const registerCashBotAccount = createServerFn({ method: "POST" })
-  .validator((data: unknown) => registerAccountSchema.parse(data))
-  .handler(async ({ data }): Promise<{ autoConfirmed: boolean; message?: string }> => {
-    try {
-      const rawUrl = process.env["SUPABASE_URL"] || process.env["VITE_SUPABASE_URL"] || "";
-      const serviceKey = rawUrl.includes("ebqpealelsdxzvsxbeej") ? "" : (process.env["SUPABASE_SERVICE_ROLE_KEY"] || "");
-      if (!serviceKey || serviceKey.startsWith("sb_publishable_")) {
-        return { autoConfirmed: false };
-      }
-      const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
-      const { data: created, error } = await supabaseAdmin.auth.admin.createUser({
-        email: data.email,
-        password: data.password,
-        email_confirm: true,
-        user_metadata: {
-          name: data.name,
-          full_name: data.name,
-          app_name: "CASH BOT",
-          site_name: "CASH BOT",
-          brand: "CASH BOT",
-        },
-      });
-      if (error || !created?.user) {
-        return { autoConfirmed: false, message: error?.message };
-      }
-      return { autoConfirmed: true };
-    } catch {
-      return { autoConfirmed: false };
-    }
   });
 
