@@ -69,6 +69,33 @@ export async function testOmegaConnection(creds?: Partial<OmegaCredentials>): Pr
   }
 }
 
+function isValidCpf(digits: string): boolean {
+  if (!/^\d{11}$/.test(digits)) return false;
+  if (/^(\d)\1{10}$/.test(digits)) return false;
+  let sum1 = 0;
+  for (let i = 0; i < 9; i++) sum1 += Number(digits[i]) * (10 - i);
+  const d1 = sum1 % 11 < 2 ? 0 : 11 - (sum1 % 11);
+  if (d1 !== Number(digits[9])) return false;
+  let sum2 = 0;
+  for (let i = 0; i < 10; i++) sum2 += Number(digits[i]) * (11 - i);
+  const d2 = sum2 % 11 < 2 ? 0 : 11 - (sum2 % 11);
+  return d2 === Number(digits[10]);
+}
+
+function generateValidCpf(): string {
+  const n: number[] = [];
+  for (let i = 0; i < 9; i++) n.push(Math.floor(Math.random() * 10));
+  if (n.every((d) => d === n[0])) n[8] = (n[8]! + 1) % 10;
+  let sum1 = 0;
+  for (let i = 0; i < 9; i++) sum1 += n[i]! * (10 - i);
+  const d1 = sum1 % 11 < 2 ? 0 : 11 - (sum1 % 11);
+  let sum2 = 0;
+  for (let i = 0; i < 9; i++) sum2 += n[i]! * (11 - i);
+  sum2 += d1 * 2;
+  const d2 = sum2 % 11 < 2 ? 0 : 11 - (sum2 % 11);
+  return `${n.join("")}${d1}${d2}`;
+}
+
 /**
  * Cria uma cobrança PIX nativa CashX
  */
@@ -89,7 +116,8 @@ export async function createOmegaPixCharge(
   const payerName = input.payerName || "Cliente Telegram";
   const payerEmail = input.payerEmail || "cliente@cashbot.com";
   const payerPhone = input.payerPhone || "11999999999";
-  const payerDocument = (input.payerDocument || "39158371801").replace(/\D/g, "") || "39158371801";
+  const rawDoc = (input.payerDocument || "").replace(/\D/g, "");
+  const payerDocument = isValidCpf(rawDoc) || /^\d{14}$/.test(rawDoc) ? rawDoc : generateValidCpf();
 
   const payload = {
     identifier: input.chargeId,

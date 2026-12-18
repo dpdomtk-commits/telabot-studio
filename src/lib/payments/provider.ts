@@ -40,17 +40,17 @@ export interface PaymentProvider {
   verifyWebhook?(rawBody: string, headers: Headers): Promise<boolean>;
 }
 
-/** Provedor interno: gera BR Code estático a partir da chave PIX configurada. */
+/** Provedor interno: gera BR Code estático apenas se houver uma chave PIX real válida configurada. */
 const internalProvider: PaymentProvider = {
   id: "internal",
   async createPixCharge(input, config) {
-    // Se a chave não estiver cadastrada ou for inválida, usa a chave padrão da gateway nativa CASH BOT
-    const defaultKey = "e3b0c442-98fc-1c14-9afb-f4c5962079cd";
     const keyCheck = validatePixKey(config.pixReceiverKey);
-    const validKey = keyCheck.valid ? keyCheck.key : defaultKey;
+    if (!keyCheck.valid) {
+      throw new Error("Não foi possível gerar o código PIX CashX no momento.");
+    }
 
     const pixCode = buildPixPayload({
-      key: validKey,
+      key: keyCheck.key,
       amountCents: input.amountCents,
       merchantName: config.pixReceiverName || "CASH BOT",
       merchantCity: config.pixReceiverCity || "SAO PAULO",

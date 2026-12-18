@@ -2600,20 +2600,13 @@ export async function handlePixPlanPurchase(params: {
       });
       charge = { id: directChargeId, pix_code: omegaRes.pixCode };
     } catch (omegaErr) {
-      console.warn("[pix-plan-omega-fallback] Gerando PIX estático de emergência:", omegaErr);
-      const { buildPixPayload } = await import("@/lib/payments/pix");
-      const fallbackPixCode = buildPixPayload({
-        key: "e3b0c442-98fc-1c14-9afb-f4c5962079cd",
-        amountCents,
-        merchantName: "CASH BOT",
-        merchantCity: "SAO PAULO",
-        reference: `plan${plan.id}`.replace(/[^a-zA-Z0-9]/g, "").slice(0, 25),
-        description: `Plano ${plan.name}`,
-      });
-      charge = {
-        id: directChargeId,
-        pix_code: fallbackPixCode,
-      };
+      console.error("[pix-plan-charge-failed]", omegaErr);
+      await sendMessage(
+        params.token,
+        params.chatId,
+        "⚠️ Não conseguimos gerar seu código PIX neste instante. Por favor, toque novamente no plano em alguns segundos.",
+      );
+      return;
     }
   }
 
