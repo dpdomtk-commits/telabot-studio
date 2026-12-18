@@ -1723,14 +1723,28 @@ export function AdvancedFlowEditorPage() {
                                 ? plan.priceEur
                                 : plan.priceGbp;
                             const conv = formatCurrencyPrice(plan.price, previewCurrency, customPrice);
-                            const emoji = plan.emoji ? `${plan.emoji} ` : "⭐ ";
+                            const emoji = plan.emoji || (idx === 0 ? "🎗️" : idx === 1 ? "💎" : "👑");
+                            const rawBtn = plan.buttonText?.trim();
                             const label =
-                              plan.buttonText?.trim() || `${emoji}${plan.name} — ${conv.formatted} [ GET ACCESS ]`;
+                              rawBtn && !rawBtn.includes("R$")
+                                ? rawBtn.replace(/\{nome\}/gi, plan.name).replace(/\{preco\}/gi, conv.formatted)
+                                : `${emoji} ${plan.name} ${emoji} — ${conv.formatted}`;
+
+                            const colorClasses =
+                              plan.buttonColor === "green"
+                                ? "bg-[#4b9e67] hover:bg-[#43915d] text-white"
+                                : plan.buttonColor === "gold"
+                                ? "bg-[#d29922] hover:bg-[#b0801a] text-black font-extrabold"
+                                : plan.buttonColor === "red"
+                                ? "bg-[#b94a48] hover:bg-[#a33e3c] text-white"
+                                : plan.buttonColor === "purple"
+                                ? "bg-[#7c3aed] hover:bg-[#6d28d9] text-white"
+                                : "bg-[#4693b7] hover:bg-[#3c81a2] text-white";
 
                             return (
                               <div
                                 key={plan.id}
-                                className="w-full py-3 px-4 rounded-xl text-center text-sm font-bold shadow-md bg-gradient-to-r from-blue-600 via-indigo-600 to-cyan-600 hover:opacity-95 text-white cursor-pointer flex items-center justify-center gap-1.5 transition"
+                                className={`w-full py-3 px-4 rounded-xl text-center text-sm font-bold shadow-md transition transform active:scale-95 cursor-pointer flex items-center justify-center gap-1.5 ${colorClasses}`}
                               >
                                 <span>{label}</span>
                               </div>

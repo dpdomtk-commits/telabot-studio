@@ -1306,6 +1306,13 @@ export async function handleVitrineNavigation(params: {
   );
 }
 
+function telegramButtonStyle(buttonColor?: string): "primary" | "success" | "danger" | undefined {
+  if (buttonColor === "green") return "success";
+  if (buttonColor === "red") return "danger";
+  if (buttonColor === "blue" || buttonColor === "gold" || buttonColor === "purple") return "primary";
+  return undefined;
+}
+
 export function buildBrlPlansPayload(cfg: any) {
   const planItems = cfg.plans?.items?.length
     ? cfg.plans.items
@@ -1324,7 +1331,7 @@ export function buildBrlPlansPayload(cfg: any) {
     cfg.welcome?.message?.trim() ||
     "Olá! Seja muito bem-vindo(a) ao nosso atendimento VIP! 👋\n\nEscolha um dos nossos planos exclusivos abaixo para ter acesso imediato:";
 
-  const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
+  const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string; style?: string }>> = [];
 
   for (const plan of planItems) {
     const priceStr = Number(plan.price || 0).toLocaleString("pt-BR", {
@@ -1337,7 +1344,8 @@ export function buildBrlPlansPayload(cfg: any) {
     const label = rawBtn
       ? rawBtn.replace(/\{nome\}/gi, plan.name).replace(/\{preco\}/gi, `R$ ${priceStr}`)
       : `${emoji}${plan.name}${emojiRight} por R$ ${priceStr}`;
-    inline_keyboard.push([{ text: label, callback_data: `pix_plan:${plan.id}` }]);
+    const style = telegramButtonStyle(plan.buttonColor);
+    inline_keyboard.push([{ text: label, callback_data: `pix_plan:${plan.id}`, ...(style ? { style } : {}) }]);
   }
 
   // Packs avulsos (Seção 8)
@@ -1521,7 +1529,7 @@ export async function handleCurrencySelect(params: {
         { id: "plan-1", name: "VIP ACCESS", price: 29.9, duration: "Lifetime Access" },
       ];
 
-  const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
+  const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string; style?: string }>> = [];
 
   for (const plan of planItems) {
     const customPrice =
@@ -1540,10 +1548,12 @@ export async function handleCurrencySelect(params: {
       rawBtn && !rawBtn.includes("R$")
         ? rawBtn.replace(/\{nome\}/gi, plan.name).replace(/\{preco\}/gi, conv.formatted)
         : `${emoji}${plan.name}${emojiRight} — ${conv.formatted}`;
+    const style = telegramButtonStyle(plan.buttonColor);
     inline_keyboard.push([
       {
         text: label,
         callback_data: `intl_plan:${plan.id}:${params.currency}`,
+        ...(style ? { style } : {}),
       },
     ]);
   }
@@ -1704,7 +1714,7 @@ export async function sendIntlPlansMenu(
     `Hello! Welcome! 👋\n\n` +
     `Select one of our exclusive VIP plans below in ${currency} to get instant access:`;
 
-  const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
+  const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string; style?: string }>> = [];
 
   for (const plan of planItems) {
     const customPrice =
@@ -1716,17 +1726,19 @@ export async function sendIntlPlansMenu(
         ? plan.priceGbp
         : undefined;
     const conv = formatCurrencyPrice(plan.price, currency, customPrice);
-    const emoji = plan.emoji ? `${plan.emoji} ` : "⭐ ";
+    const emoji = plan.emoji ? `${plan.emoji} ` : "";
     const emojiRight = plan.emoji ? ` ${plan.emoji}` : "";
     const rawBtn = plan.buttonText?.trim();
     const label =
       rawBtn && !rawBtn.includes("R$")
         ? rawBtn.replace(/\{nome\}/gi, plan.name).replace(/\{preco\}/gi, conv.formatted)
         : `${emoji}${plan.name}${emojiRight} — ${conv.formatted}`;
+    const style = telegramButtonStyle(plan.buttonColor);
     inline_keyboard.push([
       {
         text: label,
         callback_data: `intl_plan:${plan.id}:${currency}`,
+        ...(style ? { style } : {}),
       },
     ]);
   }
