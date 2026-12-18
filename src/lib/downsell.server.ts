@@ -292,6 +292,12 @@ export async function schedulePixDownsells(params: {
   flowId?: string;
 }): Promise<number> {
   try {
+    // Downsell de PIX só deve ser agendado para leads em português e pagamento PIX (BRL)
+    const prefs = await getLeadPreferences(params.leadId, params.chatId);
+    if (prefs.language === "en" || (prefs.currency && prefs.currency !== "BRL")) {
+      return 0;
+    }
+
     const flow = params.flowId
       ? { id: params.flowId, simple_config: null }
       : await resolveBotFlow(params.botId);
@@ -611,6 +617,39 @@ export async function processScheduledDownsells(): Promise<{
         const lang: "pt" | "en" = prefs.language === "en" ? "en" : "pt";
         const intlCurrency: "USD" | "EUR" | "GBP" =
           prefs.currency === "EUR" || prefs.currency === "GBP" ? prefs.currency : "USD";
+
+        // Downsell de PIX NÃO deve aparecer para leads em inglês ou pagamentos fora do PIX (USD/EUR/GBP)
+        if (item.trigger_type === "pix") {
+          let isNonPixOrder = false;
+          if (item.order_id && isUuid(item.order_id)) {
+            const { data: ord } = await supabaseAdmin
+              .from("payments")
+              .select("currency, method")
+              .eq("id", item.order_id)
+              .maybeSingle();
+            const ordCurr = String((ord as any)?.currency || "").toUpperCase();
+            const ordMethod = String((ord as any)?.method || "").toLowerCase();
+            if (ord && ((ordCurr && ordCurr !== "BRL") || (ordMethod && ordMethod !== "pix"))) {
+              isNonPixOrder = true;
+            }
+          }
+          if (lang === "en" || (prefs.currency && prefs.currency !== "BRL") || isNonPixOrder) {
+            await supabaseAdmin
+              .from("activity_logs")
+              .update({
+                action: "cancelled",
+                metadata: {
+                  ...item,
+                  status: "cancelled",
+                  cancelled_at: nowIso,
+                  cancellation_reason: "pix_downsell_only_pt_brl",
+                },
+              })
+              .eq("id", row.id);
+            result.cancelled++;
+            continue;
+          }
+        }
 
         const seq = item.sequence;
         if (!seq) {

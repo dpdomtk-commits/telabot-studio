@@ -2171,16 +2171,6 @@ export async function handleInternationalPlanPurchase(params: {
       "payment",
       orderId
     ),
-    import("@/lib/downsell.server").then(({ schedulePixDownsells }) =>
-      schedulePixDownsells({
-        userId: params.userId,
-        botId: params.botId,
-        leadId: params.leadId,
-        chatId: params.chatId,
-        orderId: orderId,
-        flowId: flow?.id,
-      }),
-    ),
   ]);
 
   const domain = (process.env.DOMAIN || process.env.PUBLIC_SITE_URL || "https://www.botcashx.online").replace(/\/+$/, "");
