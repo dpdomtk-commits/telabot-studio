@@ -70,16 +70,27 @@ export async function createPixCharge(input: CreateChargeInput) {
     try {
       const { data: existing } = await supabaseAdmin
         .from("payments")
-        .select("id,pix_code,amount_cents,description,product_name,success_message,status,provider")
+        .select("id,pix_code,amount_cents,description,product_name,success_message,status,provider,expires_at")
         .eq("idempotency_key", effectiveIdempotencyKey)
         .maybeSingle();
 
-      // Reaproveita cobranças pendentes válidas com o mesmo valor
+      const isExpired = existing?.expires_at
+        ? new Date(existing.expires_at).getTime() <= Date.now() + 60_000
+        : false;
+      const isFakePixKey = Boolean(
+        existing?.pix_code && existing.pix_code.includes("e3b0c442-98fc-1c14-9afb-f4c5962079cd"),
+      );
+      const isValidDynamicProvider = existing?.provider === "omegapay" || existing?.provider === "syncpay";
+
+      // Reaproveita apenas cobranças pendentes válidas, não expiradas e de provedor PIX dinâmico real
       if (
         existing &&
         existing.pix_code &&
         existing.status === "pending" &&
-        existing.amount_cents === input.amountCents
+        existing.amount_cents === input.amountCents &&
+        !isExpired &&
+        !isFakePixKey &&
+        isValidDynamicProvider
       ) {
         return existing;
       }
@@ -87,7 +98,15 @@ export async function createPixCharge(input: CreateChargeInput) {
         // NUNCA apagar um pagamento já aprovado; gera nova chave para nova compra
         effectiveIdempotencyKey = `${effectiveIdempotencyKey}:${Date.now()}`;
       } else if (existing) {
-        await supabaseAdmin.from("payments").delete().eq("id", existing.id).neq("status", "approved");
+        // Expira a cobrança antiga/inválida e libera a chave de idempotência sem risco de erro de FK
+        const { error: expireErr } = await supabaseAdmin
+          .from("payments")
+          .update({ status: "expired", idempotency_key: null })
+          .eq("id", existing.id)
+          .neq("status", "approved");
+        if (expireErr) {
+          effectiveIdempotencyKey = `${effectiveIdempotencyKey}:${Date.now()}`;
+        }
       }
     } catch (idempErr) {
       console.warn("[createPixCharge-idempotency-warn]", idempErr);

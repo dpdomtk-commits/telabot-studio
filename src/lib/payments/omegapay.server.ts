@@ -112,8 +112,8 @@ export async function createOmegaPixCharge(
   }
 
   const amountReais = Number((input.amountCents / 100).toFixed(2));
-  const productName = input.productName || input.description || "Acesso VIP";
-  const payerName = input.payerName || "Cliente Telegram";
+  const productName = (input.productName || input.description || "Acesso VIP").trim().slice(0, 120) || "Acesso VIP";
+  const payerName = (input.payerName || "Cliente Telegram").trim().slice(0, 80) || "Cliente Telegram";
   const payerEmail = input.payerEmail || "cliente@cashbot.com";
   const payerPhone = input.payerPhone || "11999999999";
   const rawDoc = (input.payerDocument || "").replace(/\D/g, "");
