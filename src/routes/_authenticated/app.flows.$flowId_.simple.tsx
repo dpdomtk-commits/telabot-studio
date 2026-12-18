@@ -1839,36 +1839,94 @@ export function AdvancedFlowEditorPage() {
                 </div>
 
                 <div className="space-y-3 pt-1">
-                  <Label className="text-xs font-bold text-white">Entrega do Upsell</Label>
-                  <Input
-                    value={config.upsell.deliveryDestination}
-                    onChange={(e) =>
-                      setConfig({
-                        ...config,
-                        upsell: { ...config.upsell, deliveryDestination: e.target.value },
-                      })
-                    }
-                    placeholder="ID do grupo/canal ou link de entrega"
-                    className="h-9 text-xs bg-black/50 border-white/10 text-white"
-                  />
-                  <div className="space-y-1.5">
-                    <Label className="text-[11px] text-zinc-400">Mensagem de Entrega (opcional)</Label>
-                    <Textarea
-                      rows={3}
-                      value={config.upsell.deliveryMessage}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          upsell: { ...config.upsell, deliveryMessage: e.target.value },
-                        })
-                      }
-                      placeholder="Parabéns! Seu acesso premium foi liberado. Use {link} para incluir o link."
-                      className="text-xs bg-black/50 border-white/10 text-white"
-                    />
-                    <p className="text-[10px] text-zinc-500">
-                      Variáveis: &#123;nome&#125;, &#123;plano&#125;, &#123;link&#125;, &#123;saudacao&#125;, &#123;uf&#125;
-                    </p>
+                  <div className="flex items-center justify-between gap-2">
+                    <Label className="text-xs font-bold text-white">Entrega do Upsell</Label>
+                    <div className="inline-flex rounded-lg border border-white/10 bg-black/50 p-0.5 text-[10px] font-bold">
+                      <button
+                        type="button"
+                        onClick={() => setBilingualTab("pt")}
+                        className={`rounded-md px-2 py-0.5 transition ${
+                          bilingualTab === "pt" ? "bg-blue-600 text-white" : "text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        🇧🇷 PT
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBilingualTab("en")}
+                        className={`rounded-md px-2 py-0.5 transition ${
+                          bilingualTab === "en" ? "bg-cyan-600 text-white" : "text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        🇺🇸 EN
+                      </button>
+                    </div>
                   </div>
+                  {bilingualTab === "pt" ? (
+                    <>
+                      <Input
+                        value={config.upsell.deliveryDestination}
+                        onChange={(e) =>
+                          setConfig({
+                            ...config,
+                            upsell: { ...config.upsell, deliveryDestination: e.target.value },
+                          })
+                        }
+                        placeholder="ID do grupo/canal ou link de entrega (PT)"
+                        className="h-9 text-xs bg-black/50 border-white/10 text-white"
+                      />
+                      <div className="space-y-1.5">
+                        <Label className="text-[11px] text-zinc-400">Mensagem de Entrega — Português (opcional)</Label>
+                        <Textarea
+                          rows={3}
+                          value={config.upsell.deliveryMessage}
+                          onChange={(e) =>
+                            setConfig({
+                              ...config,
+                              upsell: { ...config.upsell, deliveryMessage: e.target.value },
+                            })
+                          }
+                          placeholder="Parabéns! Seu acesso premium foi liberado. Use {link} para incluir o link."
+                          className="text-xs bg-black/50 border-white/10 text-white"
+                        />
+                        <p className="text-[10px] text-zinc-500">
+                          Variáveis: &#123;nome&#125;, &#123;plano&#125;, &#123;link&#125;, &#123;saudacao&#125;, &#123;uf&#125;
+                        </p>
+                      </div>
+                    </>
+                  ) : (
+                    <>
+                      <Input
+                        value={config.upsell.deliveryDestinationEn ?? ""}
+                        onChange={(e) =>
+                          setConfig({
+                            ...config,
+                            upsell: { ...config.upsell, deliveryDestinationEn: e.target.value },
+                          })
+                        }
+                        placeholder="VIP group/channel link in English (uses PT link if empty)"
+                        className="h-9 text-xs bg-black/50 border-cyan-500/30 text-white"
+                      />
+                      <div className="space-y-1.5">
+                        <Label className="text-[11px] text-cyan-300">Delivery Message — English (optional)</Label>
+                        <Textarea
+                          rows={3}
+                          value={config.upsell.deliveryMessageEn ?? ""}
+                          onChange={(e) =>
+                            setConfig({
+                              ...config,
+                              upsell: { ...config.upsell, deliveryMessageEn: e.target.value },
+                            })
+                          }
+                          placeholder="Congrats! Your VIP Upsell access is unlocked. Use {link} to insert the link."
+                          className="text-xs bg-black/50 border-cyan-500/30 text-white"
+                        />
+                        <p className="text-[10px] text-zinc-500">
+                          Enviada automaticamente quando o lead escolheu 🇺🇸 English.
+                        </p>
+                      </div>
+                    </>
+                  )}
                 </div>
               </div>
 
@@ -2143,36 +2201,107 @@ export function AdvancedFlowEditorPage() {
                             </div>
                           </div>
 
-                          {/* Mensagem * com toolbar de formatação */}
+                          {/* Mensagem Bilíngue (PT / EN) com toolbar de formatação */}
                           <div className="space-y-2">
-                            <Label className="text-xs text-zinc-300">
-                              Mensagem <span className="text-red-400">*</span>
-                            </Label>
-                            <TelegramFormattingToolbar
-                              currentText={seq.message}
-                              onChange={(next) => {
-                                const updated = config.upsell.sequences.map((s) =>
-                                  s.id === seq.id ? { ...s, message: next } : s,
-                                );
-                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                              }}
-                            />
-                            <Textarea
-                              rows={6}
-                              maxLength={4000}
-                              value={seq.message}
-                              onChange={(e) => {
-                                const updated = config.upsell.sequences.map((s) =>
-                                  s.id === seq.id ? { ...s, message: e.target.value } : s,
-                                );
-                                setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
-                              }}
-                              placeholder="Digite a mensagem desta oferta de Upsell..."
-                              className="bg-black/50 border-white/10 text-xs text-white leading-relaxed"
-                            />
-                            <p className="text-[11px] text-zinc-500">
-                              {seq.message.length}/4000 caracteres
-                            </p>
+                            <div className="flex flex-wrap items-center justify-between gap-2">
+                              <Label className="text-xs text-zinc-300">
+                                {bilingualTab === "pt" ? (
+                                  <>
+                                    Mensagem — 🇧🇷 Português <span className="text-red-400">*</span>
+                                  </>
+                                ) : (
+                                  <>
+                                    Message — 🇺🇸 English{" "}
+                                    <span className="text-[10px] text-cyan-400">(leads internacionais)</span>
+                                  </>
+                                )}
+                              </Label>
+                              <div className="inline-flex rounded-lg border border-white/10 bg-black/60 p-0.5 text-[11px] font-bold">
+                                <button
+                                  type="button"
+                                  onClick={() => setBilingualTab("pt")}
+                                  className={`rounded-md px-2.5 py-1 transition ${
+                                    bilingualTab === "pt"
+                                      ? "bg-blue-600 text-white"
+                                      : "text-zinc-400 hover:text-white"
+                                  }`}
+                                >
+                                  🇧🇷 Português
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => setBilingualTab("en")}
+                                  className={`rounded-md px-2.5 py-1 transition flex items-center gap-1 ${
+                                    bilingualTab === "en"
+                                      ? "bg-cyan-600 text-white"
+                                      : "text-zinc-400 hover:text-white"
+                                  }`}
+                                >
+                                  🇺🇸 English
+                                  {seq.messageEn?.trim() ? (
+                                    <span className="size-1.5 rounded-full bg-emerald-400" />
+                                  ) : null}
+                                </button>
+                              </div>
+                            </div>
+
+                            {bilingualTab === "pt" ? (
+                              <>
+                                <TelegramFormattingToolbar
+                                  currentText={seq.message}
+                                  onChange={(next) => {
+                                    const updated = config.upsell.sequences.map((s) =>
+                                      s.id === seq.id ? { ...s, message: next } : s,
+                                    );
+                                    setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                  }}
+                                />
+                                <Textarea
+                                  rows={6}
+                                  maxLength={4000}
+                                  value={seq.message}
+                                  onChange={(e) => {
+                                    const updated = config.upsell.sequences.map((s) =>
+                                      s.id === seq.id ? { ...s, message: e.target.value } : s,
+                                    );
+                                    setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                  }}
+                                  placeholder="Digite a mensagem em Português desta oferta de Upsell..."
+                                  className="bg-black/50 border-white/10 text-xs text-white leading-relaxed"
+                                />
+                                <p className="text-[11px] text-zinc-500">
+                                  {seq.message.length}/4000 caracteres
+                                </p>
+                              </>
+                            ) : (
+                              <>
+                                <TelegramFormattingToolbar
+                                  currentText={seq.messageEn ?? ""}
+                                  onChange={(next) => {
+                                    const updated = config.upsell.sequences.map((s) =>
+                                      s.id === seq.id ? { ...s, messageEn: next } : s,
+                                    );
+                                    setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                  }}
+                                />
+                                <Textarea
+                                  rows={6}
+                                  maxLength={4000}
+                                  value={seq.messageEn ?? ""}
+                                  onChange={(e) => {
+                                    const updated = config.upsell.sequences.map((s) =>
+                                      s.id === seq.id ? { ...s, messageEn: e.target.value } : s,
+                                    );
+                                    setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                  }}
+                                  placeholder="Type the English message for this Upsell offer (sent automatically when the lead selected English)..."
+                                  className="bg-black/50 border-cyan-500/30 text-xs text-white leading-relaxed"
+                                />
+                                <p className="text-[11px] text-zinc-500">
+                                  {(seq.messageEn ?? "").length}/4000 characters · Se vazio, o bot traduz automaticamente o texto em Português.
+                                </p>
+                              </>
+                            )}
                           </div>
 
                           {/* Planos da Oferta + Toggle Criar planos */}
@@ -3256,77 +3385,219 @@ export function AdvancedFlowEditorPage() {
                     />
                   </div>
 
-                  <div className="space-y-1.5">
-                    <Label>Mensagem CTA (Chamada da Oferta)</Label>
-                    <Textarea
-                      rows={3}
-                      placeholder="Ex: 🔥 Leve também o Pack Completo com 70% de desconto antes de concluir seu PIX!"
-                      value={config.orderBump.ctaMessage}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          orderBump: { ...config.orderBump, ctaMessage: e.target.value },
-                        })
-                      }
-                    />
-                  </div>
-
-                  <div className="space-y-1.5">
-                    <Label>Descrição / Detalhes do Order Bump</Label>
-                    <Textarea
-                      rows={3}
-                      placeholder="Descreva os benefícios do adicional..."
-                      value={config.orderBump.description}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          orderBump: { ...config.orderBump, description: e.target.value },
-                        })
-                      }
-                    />
-                  </div>
-
-                  <div className="grid gap-4 sm:grid-cols-2">
-                    <div className="space-y-1.5">
-                      <Label>Botão Aceitar</Label>
-                      <Input
-                        placeholder="✅ Sim, quero aproveitar!"
-                        value={config.orderBump.acceptButtonText}
-                        onChange={(e) =>
-                          setConfig({
-                            ...config,
-                            orderBump: { ...config.orderBump, acceptButtonText: e.target.value },
-                          })
-                        }
-                      />
+                  {/* Textos Bilíngues do Order Bump (Português / English) */}
+                  <div className="rounded-xl border border-white/10 bg-black/30 p-4 space-y-4">
+                    <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/10 pb-3">
+                      <div>
+                        <p className="text-xs font-bold text-white">
+                          Textos e Botões do Order Bump ({bilingualTab === "pt" ? "🇧🇷 Português" : "🇺🇸 English"})
+                        </p>
+                        <p className="text-[11px] text-zinc-400">
+                          O bot lembra o idioma escolhido pelo lead no /start e envia a versão correspondente.
+                        </p>
+                      </div>
+                      <div className="inline-flex rounded-lg border border-white/10 bg-black/60 p-0.5 text-[11px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBilingualTab("pt");
+                            setPreviewCurrency("BRL");
+                          }}
+                          className={`rounded-md px-2.5 py-1 transition ${
+                            bilingualTab === "pt" ? "bg-blue-600 text-white" : "text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          🇧🇷 Português
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setBilingualTab("en");
+                            if (previewCurrency === "BRL") setPreviewCurrency("USD");
+                          }}
+                          className={`rounded-md px-2.5 py-1 transition flex items-center gap-1 ${
+                            bilingualTab === "en" ? "bg-cyan-600 text-white" : "text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          🇺🇸 English
+                          {config.orderBump.ctaMessageEn?.trim() || config.orderBump.descriptionEn?.trim() ? (
+                            <span className="size-1.5 rounded-full bg-emerald-400" />
+                          ) : null}
+                        </button>
+                      </div>
                     </div>
-                    <div className="space-y-1.5">
-                      <Label>Botão Recusar</Label>
-                      <Input
-                        placeholder="Não, continuar só com o plano"
-                        value={config.orderBump.refuseButtonText}
-                        onChange={(e) =>
-                          setConfig({
-                            ...config,
-                            orderBump: { ...config.orderBump, refuseButtonText: e.target.value },
-                          })
-                        }
-                      />
-                    </div>
-                  </div>
 
-                  <div className="space-y-1.5">
-                    <Label>Entrega do Order Bump (Link, Grupo ou Texto)</Label>
-                    <Input
-                      placeholder="https://t.me/+link-exclusivo ou texto entregue após confirmação"
-                      value={config.orderBump.deliveryDestination}
-                      onChange={(e) =>
-                        setConfig({
-                          ...config,
-                          orderBump: { ...config.orderBump, deliveryDestination: e.target.value },
-                        })
-                      }
-                    />
+                    {bilingualTab === "pt" ? (
+                      <>
+                        <div className="space-y-1.5">
+                          <Label>Mensagem CTA — Português (Chamada da Oferta)</Label>
+                          <Textarea
+                            rows={3}
+                            placeholder="Ex: 🔥 Leve também o Pack Completo com 70% de desconto antes de concluir seu PIX!"
+                            value={config.orderBump.ctaMessage}
+                            onChange={(e) =>
+                              setConfig({
+                                ...config,
+                                orderBump: { ...config.orderBump, ctaMessage: e.target.value },
+                              })
+                            }
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label>Descrição / Detalhes — Português</Label>
+                          <Textarea
+                            rows={3}
+                            placeholder="Descreva os benefícios do adicional..."
+                            value={config.orderBump.description}
+                            onChange={(e) =>
+                              setConfig({
+                                ...config,
+                                orderBump: { ...config.orderBump, description: e.target.value },
+                              })
+                            }
+                          />
+                        </div>
+
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <div className="space-y-1.5">
+                            <Label>Botão Aceitar (PT)</Label>
+                            <Input
+                              placeholder="✅ Sim, quero aproveitar!"
+                              value={config.orderBump.acceptButtonText}
+                              onChange={(e) =>
+                                setConfig({
+                                  ...config,
+                                  orderBump: { ...config.orderBump, acceptButtonText: e.target.value },
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label>Botão Recusar (PT)</Label>
+                            <Input
+                              placeholder="Não, continuar só com o plano"
+                              value={config.orderBump.refuseButtonText}
+                              onChange={(e) =>
+                                setConfig({
+                                  ...config,
+                                  orderBump: { ...config.orderBump, refuseButtonText: e.target.value },
+                                })
+                              }
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label>Entrega do Order Bump — Português (Link, Grupo ou Texto)</Label>
+                          <Input
+                            placeholder="https://t.me/+link-exclusivo ou texto entregue após confirmação"
+                            value={config.orderBump.deliveryDestination}
+                            onChange={(e) =>
+                              setConfig({
+                                ...config,
+                                orderBump: { ...config.orderBump, deliveryDestination: e.target.value },
+                              })
+                            }
+                          />
+                        </div>
+                      </>
+                    ) : (
+                      <>
+                        <div className="space-y-1.5">
+                          <Label className="text-cyan-300">Product Name — English (Optional)</Label>
+                          <Input
+                            placeholder={config.orderBump.productName || "Extra VIP Pack"}
+                            value={config.orderBump.productNameEn ?? ""}
+                            className="border-cyan-500/30"
+                            onChange={(e) =>
+                              setConfig({
+                                ...config,
+                                orderBump: { ...config.orderBump, productNameEn: e.target.value },
+                              })
+                            }
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-cyan-300">CTA Message — English</Label>
+                          <Textarea
+                            rows={3}
+                            placeholder="🔥 Add the Full Bonus Pack with 70% OFF before completing your order!"
+                            value={config.orderBump.ctaMessageEn ?? ""}
+                            className="border-cyan-500/30"
+                            onChange={(e) =>
+                              setConfig({
+                                ...config,
+                                orderBump: { ...config.orderBump, ctaMessageEn: e.target.value },
+                              })
+                            }
+                          />
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-cyan-300">Description / Details — English</Label>
+                          <Textarea
+                            rows={3}
+                            placeholder="Get extra exclusive videos & bonuses at 70% off in this one-time offer!"
+                            value={config.orderBump.descriptionEn ?? ""}
+                            className="border-cyan-500/30"
+                            onChange={(e) =>
+                              setConfig({
+                                ...config,
+                                orderBump: { ...config.orderBump, descriptionEn: e.target.value },
+                              })
+                            }
+                          />
+                        </div>
+
+                        <div className="grid gap-4 sm:grid-cols-2">
+                          <div className="space-y-1.5">
+                            <Label className="text-cyan-300">Accept Button (EN)</Label>
+                            <Input
+                              placeholder="✅ YES, ADD TO MY ORDER"
+                              value={config.orderBump.acceptButtonTextEn ?? ""}
+                              className="border-cyan-500/30"
+                              onChange={(e) =>
+                                setConfig({
+                                  ...config,
+                                  orderBump: { ...config.orderBump, acceptButtonTextEn: e.target.value },
+                                })
+                              }
+                            />
+                          </div>
+                          <div className="space-y-1.5">
+                            <Label className="text-cyan-300">Decline Button (EN)</Label>
+                            <Input
+                              placeholder="NO THANKS"
+                              value={config.orderBump.refuseButtonTextEn ?? ""}
+                              className="border-cyan-500/30"
+                              onChange={(e) =>
+                                setConfig({
+                                  ...config,
+                                  orderBump: { ...config.orderBump, refuseButtonTextEn: e.target.value },
+                                })
+                              }
+                            />
+                          </div>
+                        </div>
+
+                        <div className="space-y-1.5">
+                          <Label className="text-cyan-300">Order Bump Delivery — English (uses PT link if empty)</Label>
+                          <Input
+                            placeholder="https://t.me/+vip-bonus-link or delivery text in English"
+                            value={config.orderBump.deliveryDestinationEn ?? ""}
+                            className="border-cyan-500/30"
+                            onChange={(e) =>
+                              setConfig({
+                                ...config,
+                                orderBump: { ...config.orderBump, deliveryDestinationEn: e.target.value },
+                              })
+                            }
+                          />
+                        </div>
+                      </>
+                    )}
                   </div>
 
                   <div className="rounded-xl border border-border/70 bg-background/40 p-4 space-y-3">
@@ -3401,7 +3672,10 @@ export function AdvancedFlowEditorPage() {
                         <button
                           key={curr}
                           type="button"
-                          onClick={() => setPreviewCurrency(curr)}
+                          onClick={() => {
+                            setPreviewCurrency(curr);
+                            setBilingualTab(curr === "BRL" ? "pt" : "en");
+                          }}
                           className={`flex-1 rounded-full py-1 text-[11px] font-bold transition ${
                             previewCurrency === curr
                               ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/50"
@@ -3413,62 +3687,84 @@ export function AdvancedFlowEditorPage() {
                       ))}
                     </div>
 
-                    <div className="space-y-2.5 rounded-xl bg-[#182533] p-3.5 text-sm shadow overflow-hidden">
-                      {config.orderBump.media.length > 0 && (() => {
-                        const firstMedia = config.orderBump.media[0];
-                        const src = firstMedia?.url || firstMedia?.fileId || "";
-                        const isRenderable =
-                          src.startsWith("http") || src.startsWith("data:") || src.startsWith("blob:");
-                        return (
-                          <div className="overflow-hidden rounded-lg border border-white/10 bg-black/40">
-                            {isRenderable && firstMedia?.kind === "video" ? (
-                              <video
-                                src={src}
-                                controls
-                                className="max-h-48 w-full object-cover"
-                              />
-                            ) : isRenderable ? (
-                              <img
-                                src={src}
-                                alt="Mídia do Order Bump"
-                                className="max-h-48 w-full object-cover"
-                              />
-                            ) : (
-                              <div className="px-3 py-2 text-xs text-sky-300">
-                                📎 {config.orderBump.media.length} mídia(s) anexada(s)
-                              </div>
-                            )}
-                            {config.orderBump.media.length > 1 && (
-                              <div className="bg-black/60 px-2.5 py-1 text-[10px] text-cyan-300">
-                                +{config.orderBump.media.length - 1} mídia(s) adicional(is)
-                              </div>
+                    {(() => {
+                      const isEnPreview = previewCurrency !== "BRL";
+                      const pTitle = isEnPreview
+                        ? config.orderBump.productNameEn?.trim() ||
+                          config.orderBump.productName.trim() ||
+                          "Special Offer (Order Bump)"
+                        : config.orderBump.productName.trim() || "Oferta Especial (Order Bump)";
+                      const pCta = isEnPreview
+                        ? config.orderBump.ctaMessageEn?.trim() ||
+                          config.orderBump.ctaMessage.trim() ||
+                          "Take advantage of this one-time special offer before completing your payment."
+                        : config.orderBump.ctaMessage.trim() ||
+                          config.orderBump.description.trim() ||
+                          "Aproveite esta condição única adicionando ao seu pedido antes do pagamento.";
+                      const pDesc = isEnPreview
+                        ? config.orderBump.descriptionEn?.trim() || config.orderBump.description.trim()
+                        : config.orderBump.description.trim();
+                      const pAccept = isEnPreview
+                        ? config.orderBump.acceptButtonTextEn?.trim() || "✅ Yes, add to my order"
+                        : config.orderBump.acceptButtonText.trim() || "✅ Sim, adicionar ao pedido";
+                      const pRefuse = isEnPreview
+                        ? config.orderBump.refuseButtonTextEn?.trim() || "No, thanks"
+                        : config.orderBump.refuseButtonText.trim() || "Não, obrigado";
+
+                      return (
+                        <>
+                          <div className="space-y-2.5 rounded-xl bg-[#182533] p-3.5 text-sm shadow overflow-hidden">
+                            {config.orderBump.media.length > 0 && (() => {
+                              const firstMedia = config.orderBump.media[0];
+                              const src = firstMedia?.url || firstMedia?.fileId || "";
+                              const isRenderable =
+                                src.startsWith("http") || src.startsWith("data:") || src.startsWith("blob:");
+                              return (
+                                <div className="overflow-hidden rounded-lg border border-white/10 bg-black/40">
+                                  {isRenderable && firstMedia?.kind === "video" ? (
+                                    <video
+                                      src={src}
+                                      controls
+                                      className="max-h-48 w-full object-cover"
+                                    />
+                                  ) : isRenderable ? (
+                                    <img
+                                      src={src}
+                                      alt="Mídia do Order Bump"
+                                      className="max-h-48 w-full object-cover"
+                                    />
+                                  ) : (
+                                    <div className="px-3 py-2 text-xs text-sky-300">
+                                      📎 {config.orderBump.media.length} mídia(s) anexada(s)
+                                    </div>
+                                  )}
+                                  {config.orderBump.media.length > 1 && (
+                                    <div className="bg-black/60 px-2.5 py-1 text-[10px] text-cyan-300">
+                                      +{config.orderBump.media.length - 1} mídia(s) adicional(is)
+                                    </div>
+                                  )}
+                                </div>
+                              );
+                            })()}
+                            <p className="font-semibold text-amber-300">{pTitle}</p>
+                            <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-200">{pCta}</p>
+                            {pDesc && pDesc !== pCta && (
+                              <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-300/90">
+                                {pDesc}
+                              </p>
                             )}
                           </div>
-                        );
-                      })()}
-                      <p className="font-semibold text-amber-300">
-                        {config.orderBump.productName.trim() || "Oferta Especial (Order Bump)"}
-                      </p>
-                      <p className="whitespace-pre-wrap text-xs leading-relaxed text-slate-200">
-                        {config.orderBump.ctaMessage.trim() ||
-                          config.orderBump.description.trim() ||
-                          "Aproveite esta condição única adicionando ao seu pedido antes do pagamento."}
-                      </p>
-                      {config.orderBump.description.trim() &&
-                        config.orderBump.description.trim() !== config.orderBump.ctaMessage.trim() && (
-                          <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-300/90">
-                            {config.orderBump.description.trim()}
-                          </p>
-                        )}
-                    </div>
-                    <div className="space-y-1.5">
-                      <div className="rounded-lg bg-[#2b5278]/80 px-3 py-2 text-center text-xs font-semibold text-white">
-                        {config.orderBump.acceptButtonText.trim() || "✅ Sim, adicionar ao pedido"}
-                      </div>
-                      <div className="rounded-lg bg-white/10 px-3 py-2 text-center text-xs font-medium text-slate-300">
-                        {config.orderBump.refuseButtonText.trim() || "Não, obrigado"}
-                      </div>
-                    </div>
+                          <div className="space-y-1.5">
+                            <div className="rounded-lg bg-[#2b5278]/80 px-3 py-2 text-center text-xs font-semibold text-white">
+                              {pAccept}
+                            </div>
+                            <div className="rounded-lg bg-white/10 px-3 py-2 text-center text-xs font-medium text-slate-300">
+                              {pRefuse}
+                            </div>
+                          </div>
+                        </>
+                      );
+                    })()}
                   </div>
                 </div>
               </div>

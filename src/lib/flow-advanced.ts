@@ -21,6 +21,7 @@ export type SequenceStep = {
   media: FlowMedia[];
   mediaMode: MediaDisplayMode;
   message: string;
+  messageEn?: string;
   discountType: "percent" | "fixed" | "none";
   discountValue: number;
   plans: {
@@ -31,9 +32,12 @@ export type SequenceStep = {
     discountPrice: number;
   }[];
   deliveryDestination?: string;
+  deliveryDestinationEn?: string;
   deliveryMessage?: string;
+  deliveryMessageEn?: string;
   showRefuseButton?: boolean;
   refuseButtonText?: string;
+  refuseButtonTextEn?: string;
 };
 
 export type AdvancedFlowConfig = {
@@ -99,9 +103,12 @@ export type AdvancedFlowConfig = {
   upsell: {
     enabled: boolean;
     deliveryDestination: string;
+    deliveryDestinationEn?: string;
     deliveryMessage: string;
+    deliveryMessageEn?: string;
     showRefuseButton?: boolean;
     refuseButtonText?: string;
+    refuseButtonTextEn?: string;
     sequences: SequenceStep[];
   };
   downsell: {
@@ -117,17 +124,23 @@ export type AdvancedFlowConfig = {
   orderBump: {
     initialFlowEnabled: boolean;
     productName: string;
+    productNameEn?: string;
     price: number;
     priceUsd?: number;
     priceEur?: number;
     priceGbp?: number;
     description: string;
+    descriptionEn?: string;
     acceptButtonText: string;
+    acceptButtonTextEn?: string;
     refuseButtonText: string;
+    refuseButtonTextEn?: string;
     ctaMessage: string;
+    ctaMessageEn?: string;
     media: FlowMedia[];
     mediaMode?: "separated" | "grouped" | "showcase";
     deliveryDestination: string;
+    deliveryDestinationEn?: string;
     applyToUpsell: boolean;
     applyToDownsell: boolean;
     applyToPacks: boolean;

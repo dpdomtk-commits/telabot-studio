@@ -656,14 +656,19 @@ export function encodeWebhookFlowSnapshot(cfg: any): string {
         ? {
             initialFlowEnabled: Boolean(cfg.orderBump.initialFlowEnabled),
             productName: cfg.orderBump.productName || "",
+            ...(cfg.orderBump.productNameEn ? { productNameEn: cfg.orderBump.productNameEn } : {}),
             price: cfg.orderBump.price || 0,
             ...(cfg.orderBump.priceUsd !== undefined ? { priceUsd: cfg.orderBump.priceUsd } : {}),
             ...(cfg.orderBump.priceEur !== undefined ? { priceEur: cfg.orderBump.priceEur } : {}),
             ...(cfg.orderBump.priceGbp !== undefined ? { priceGbp: cfg.orderBump.priceGbp } : {}),
             ctaMessage: cfg.orderBump.ctaMessage || "",
+            ...(cfg.orderBump.ctaMessageEn ? { ctaMessageEn: cfg.orderBump.ctaMessageEn } : {}),
             description: cfg.orderBump.description || "",
+            ...(cfg.orderBump.descriptionEn ? { descriptionEn: cfg.orderBump.descriptionEn } : {}),
             acceptButtonText: cfg.orderBump.acceptButtonText || "",
+            ...(cfg.orderBump.acceptButtonTextEn ? { acceptButtonTextEn: cfg.orderBump.acceptButtonTextEn } : {}),
             refuseButtonText: cfg.orderBump.refuseButtonText || "",
+            ...(cfg.orderBump.refuseButtonTextEn ? { refuseButtonTextEn: cfg.orderBump.refuseButtonTextEn } : {}),
             mediaMode: cfg.orderBump.mediaMode || "separated",
             media: compactSnapshotMedia(cfg.orderBump.media),
           }
@@ -1842,34 +1847,48 @@ export async function maybeSendOrderBumpBeforeCharge(params: {
     combinedPriceLabel = `R$ ${total.toFixed(2).replace(".", ",")}`;
   }
 
-  const productTitle = (ob.productName || (isIntl ? "Special Offer" : "Oferta Especial")).trim();
-  const rawCta = ob.ctaMessage?.trim();
-  const rawDesc = ob.description?.trim();
-  let cta = rawCta;
-  let desc = rawDesc;
-  let acceptLabel =
-    ob.acceptButtonText?.trim() ||
-    (isIntl ? `✅ Yes, add (+${bumpPriceLabel})` : `✅ Sim, adicionar (+${bumpPriceLabel})`);
-  let refuseLabel =
-    ob.refuseButtonText?.trim() ||
-    (isIntl ? "❌ No, continue with plan only" : "❌ Não, continuar só com o plano");
+  const leadPrefs = await getLeadPreferences(params.leadId, params.chatId);
+  const useEnglishCopy = isIntl || leadPrefs.language === "en";
 
-  if (isIntl) {
+  const productTitle = (
+    useEnglishCopy
+      ? ob.productNameEn?.trim() || ob.productName?.trim() || "Special Offer"
+      : ob.productName?.trim() || "Oferta Especial"
+  ).trim();
+  let cta = useEnglishCopy ? ob.ctaMessageEn?.trim() || "" : ob.ctaMessage?.trim() || "";
+  let desc = useEnglishCopy ? ob.descriptionEn?.trim() || "" : ob.description?.trim() || "";
+  let acceptLabel = useEnglishCopy
+    ? ob.acceptButtonTextEn?.trim() || ""
+    : ob.acceptButtonText?.trim() || `✅ Sim, adicionar (+${bumpPriceLabel})`;
+  let refuseLabel = useEnglishCopy
+    ? ob.refuseButtonTextEn?.trim() || ""
+    : ob.refuseButtonText?.trim() || "❌ Não, continuar só com o plano";
+
+  // Só traduz automaticamente os campos que o usuário deixou em branco na aba English
+  if (useEnglishCopy) {
     try {
       const { translateToEnglish } = await import("@/lib/downsell.server");
-      const [tCta, tDesc, tAcc, tRef] = await Promise.all([
-        cta ? translateToEnglish(cta) : Promise.resolve(""),
-        desc && desc !== cta ? translateToEnglish(desc) : Promise.resolve(""),
-        ob.acceptButtonText?.trim() ? translateToEnglish(ob.acceptButtonText.trim()) : Promise.resolve(""),
-        ob.refuseButtonText?.trim() ? translateToEnglish(ob.refuseButtonText.trim()) : Promise.resolve(""),
-      ]);
-      if (tCta) cta = tCta;
-      if (tDesc) desc = tDesc;
-      if (tAcc) acceptLabel = tAcc;
-      if (tRef) refuseLabel = tRef;
+      const needCta = !cta && Boolean(ob.ctaMessage?.trim());
+      const needDesc = !desc && Boolean(ob.description?.trim()) && ob.description?.trim() !== ob.ctaMessage?.trim();
+      const needAcc = !acceptLabel && Boolean(ob.acceptButtonText?.trim());
+      const needRef = !refuseLabel && Boolean(ob.refuseButtonText?.trim());
+      if (needCta || needDesc || needAcc || needRef) {
+        const [tCta, tDesc, tAcc, tRef] = await Promise.all([
+          needCta ? translateToEnglish(ob.ctaMessage!.trim()) : Promise.resolve(""),
+          needDesc ? translateToEnglish(ob.description!.trim()) : Promise.resolve(""),
+          needAcc ? translateToEnglish(ob.acceptButtonText!.trim()) : Promise.resolve(""),
+          needRef ? translateToEnglish(ob.refuseButtonText!.trim()) : Promise.resolve(""),
+        ]);
+        if (tCta) cta = tCta;
+        if (tDesc) desc = tDesc;
+        if (tAcc) acceptLabel = tAcc;
+        if (tRef) refuseLabel = tRef;
+      }
     } catch {
       // fallback seguro caso tradução falhe
     }
+    if (!acceptLabel) acceptLabel = `✅ Yes, add (+${bumpPriceLabel})`;
+    if (!refuseLabel) refuseLabel = "❌ No, continue with plan only";
   }
 
   const textParts: string[] = [];
@@ -1877,7 +1896,7 @@ export async function maybeSendOrderBumpBeforeCharge(params: {
     textParts.push(cta);
   } else {
     textParts.push(
-      isIntl
+      useEnglishCopy
         ? `🎁 <b>SPECIAL OFFER: ${productTitle}</b>`
         : `🎁 <b>OFERTA ADICIONAL: ${productTitle}</b>`,
     );
@@ -1887,7 +1906,7 @@ export async function maybeSendOrderBumpBeforeCharge(params: {
   }
   textParts.push(
     "",
-    isIntl
+    useEnglishCopy
       ? `💰 Add for only <b>+${bumpPriceLabel}</b>${combinedPriceLabel ? ` (Total: <b>${combinedPriceLabel}</b>)` : ""}`
       : `💰 Adicione por apenas <b>+${bumpPriceLabel}</b>${combinedPriceLabel ? ` (Total com seu plano: <b>${combinedPriceLabel}</b>)` : ""}`,
   );
@@ -2040,7 +2059,7 @@ export async function handleInternationalPlanPurchase(params: {
     formatted: `${currSymbol} ${totalAmount.toFixed(2)} ${params.currency}`,
   };
   const finalProductName = hasBump
-    ? `${plan.name} + ${(cfg.orderBump.productName || "Bônus").trim()}`
+    ? `${plan.name} + ${(cfg.orderBump.productNameEn?.trim() || cfg.orderBump.productName || "Bonus").trim()}`
     : plan.name;
   const amountCents = Math.round(conv.amount * 100);
 
@@ -2074,9 +2093,12 @@ export async function handleInternationalPlanPurchase(params: {
   const intlFeeCents = Math.floor((amountCents * 9.9) / 100);
   const intlNetCents = Math.max(0, amountCents - intlFeeCents);
   const baseDelivery = plan.deliveryDestination?.trim() || cfg.plans?.deliveryFallback?.trim() || "";
+  const obCfg = cfg.orderBump;
+  const obIntlDest = obCfg?.deliveryDestinationEn?.trim() || obCfg?.deliveryDestination?.trim() || "";
+  const obIntlName = obCfg?.productNameEn?.trim() || obCfg?.productName?.trim() || "Bonus";
   const bumpDelivery =
-    hasBump && obCfg?.deliveryDestination?.trim()
-      ? `\n\n🎁 <b>Bonus Delivery (${obCfg.productName || "Bonus"}):</b>\n${obCfg.deliveryDestination.trim()}`
+    hasBump && obIntlDest
+      ? `\n\n🎁 <b>Bonus Delivery (${obIntlName}):</b>\n${obIntlDest}`
       : "";
   const combinedSuccessMessage = (baseDelivery + bumpDelivery).trim() || null;
 
@@ -3200,31 +3222,51 @@ async function dispatchConfiguredUpsells(
     for (const up of upPlans) {
       if (!up?.name?.trim()) continue;
       const brlPrice = Number(up.discountPrice) || Number(up.originalPrice) || 19.9;
+      let customIntlPrice: number | undefined;
+      if (isEn && Array.isArray(sc?.["plans"]?.items)) {
+        const flowPlanMatch = sc["plans"].items.find((fp: any) => fp.id === up.id);
+        if (flowPlanMatch) {
+          const baseCustom =
+            intlCurr === "USD"
+              ? flowPlanMatch.priceUsd
+              : intlCurr === "EUR"
+              ? flowPlanMatch.priceEur
+              : flowPlanMatch.priceGbp;
+          if (typeof baseCustom === "number" && baseCustom > 0) {
+            const origBrl = Number(up.originalPrice || flowPlanMatch.price || brlPrice);
+            const ratio = origBrl > 0 && brlPrice > 0 ? Math.min(1, brlPrice / origBrl) : 1;
+            customIntlPrice = Number((baseCustom * ratio).toFixed(2));
+          }
+        }
+      }
       const btnText = isEn
-        ? `🔥 ${up.name.trim().slice(0, 24)} — ${formatCurrencyPrice(brlPrice, intlCurr).formatted}`
+        ? `🔥 ${up.name.trim().slice(0, 24)} — ${formatCurrencyPrice(brlPrice, intlCurr, customIntlPrice).formatted}`
         : `🔥 ${up.name.trim().slice(0, 24)} — R$ ${brlPrice.toFixed(2).replace(".", ",")}`;
       rows.push([
         {
           text: btnText,
-          callback_data: `upsell_pay:${seq.id}:${up.id}`,
+          callback_data: `upsell_pay:${seq.id}:${up.id}`.slice(0, 64),
         },
       ]);
     }
     if (seq.showRefuseButton) {
-      const refuseTxt = seq.refuseButtonText?.trim() || "Não quero, obrigado";
+      const refuseTxtPt = seq.refuseButtonText?.trim() || "Não quero, obrigado";
+      const refuseTxtEn = seq.refuseButtonTextEn?.trim() || "";
       rows.push([
         {
-          text: isEn ? await translateToEnglish(refuseTxt) : refuseTxt,
+          text: isEn ? refuseTxtEn || (await translateToEnglish(refuseTxtPt)) : refuseTxtPt,
           callback_data: "decline_upsell",
         },
       ]);
     }
     const upsellMarkup = rows.length > 0 ? { inline_keyboard: rows } : undefined;
     const rawUpsellText = seq.message?.trim() || "🔥 Oferta VIP exclusiva pós-compra liberada para você:";
+    const customEnUpsell = seq.messageEn?.trim() || "";
     const upsellText = isEn
-      ? seq.message?.trim()
-        ? await translateToEnglish(seq.message.trim())
-        : "🔥 Exclusive VIP post-purchase offer unlocked for you:"
+      ? customEnUpsell ||
+        (seq.message?.trim()
+          ? await translateToEnglish(seq.message.trim())
+          : "🔥 Exclusive VIP post-purchase offer unlocked for you:")
       : rawUpsellText;
     const seqMedia = (Array.isArray(seq.media) ? seq.media : []).filter((m: any) => Boolean(m?.fileId || m?.url));
 
@@ -3338,12 +3380,17 @@ export async function deliverForPayment(paymentId: string) {
   const sc = (flow?.simple_config ?? {}) as Record<string, any>;
   const isUpsellOrder = Boolean(payment.description?.startsWith("Upsell ·"));
   const hasOrderBump = Boolean(payment.description?.includes("[+OrderBump]"));
-  const obDest = sc?.["orderBump"]?.deliveryDestination?.trim() || "";
+  const obDest = isEn
+    ? sc?.["orderBump"]?.deliveryDestinationEn?.trim() || sc?.["orderBump"]?.deliveryDestination?.trim() || ""
+    : sc?.["orderBump"]?.deliveryDestination?.trim() || "";
+  const obDisplayName = isEn
+    ? sc?.["orderBump"]?.productNameEn?.trim() || sc?.["orderBump"]?.productName?.trim() || "Bonus"
+    : sc?.["orderBump"]?.productName?.trim() || "Bônus";
   const obExtraDelivery =
     hasOrderBump && obDest
       ? isEn
-        ? `\n\n🎁 <b>Bonus Delivery (${sc["orderBump"].productName || "Bonus"}):</b>\n${obDest}`
-        : `\n\n🎁 <b>Entrega ${sc["orderBump"].productName || "Bônus"}:</b>\n${obDest}`
+        ? `\n\n🎁 <b>Bonus Delivery (${obDisplayName}):</b>\n${obDest}`
+        : `\n\n🎁 <b>Entrega ${obDisplayName}:</b>\n${obDest}`
       : "";
 
   const markLeadConverted = async () => {
@@ -3356,6 +3403,9 @@ export async function deliverForPayment(paymentId: string) {
   if (isUpsellOrder && bot?.token && chatIdNum) {
     const upsellMsg =
       payment.success_message ||
+      (isEn
+        ? sc?.["upsell"]?.deliveryMessageEn?.trim() || sc?.["upsell"]?.deliveryDestinationEn?.trim()
+        : "") ||
       sc?.["upsell"]?.deliveryMessage ||
       sc?.["upsell"]?.deliveryDestination ||
       (isEn ? "Your VIP Upsell access has been unlocked!" : "Seu acesso VIP de Upsell foi liberado com sucesso!");

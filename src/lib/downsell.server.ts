@@ -1114,12 +1114,41 @@ export async function handleUpsellPurchase(params: {
       ? `${upsellMsgRaw}\n\n${upsellDest}`
       : upsellMsgRaw;
 
-    // Respeita o idioma do lead: se Inglês, gera Checkout Internacional (USD/EUR/GBP)
+    // Respeita o idioma do lead: se Inglês, usa textos configurados em EN (com fallback automático) e Checkout Internacional
     const prefs = await getLeadPreferences(params.leadId, params.chatId);
     if (prefs.language === "en") {
       const intlCurr: "USD" | "EUR" | "GBP" =
         prefs.currency === "EUR" || prefs.currency === "GBP" ? prefs.currency : "USD";
-      const enDelivery = await translateToEnglish(upsellDeliveryMsg);
+      const enDest =
+        seq?.deliveryDestinationEn?.trim() ||
+        cfg.upsell?.deliveryDestinationEn?.trim() ||
+        upsellDest;
+      const enMsgConfigured =
+        seq?.deliveryMessageEn?.trim() || cfg.upsell?.deliveryMessageEn?.trim() || "";
+      const enDelivery = enMsgConfigured
+        ? enMsgConfigured.includes("{link}")
+          ? enMsgConfigured.replace(/\{link\}/gi, enDest)
+          : enDest
+          ? `${enMsgConfigured}\n\n${enDest}`
+          : enMsgConfigured
+        : await translateToEnglish(upsellDeliveryMsg);
+
+      const flowPlanMatch = cfg.plans?.items?.find((fp) => fp.id === plan.id);
+      let customIntlAmount: number | undefined;
+      if (flowPlanMatch) {
+        const baseCustom =
+          intlCurr === "USD"
+            ? flowPlanMatch.priceUsd
+            : intlCurr === "EUR"
+            ? flowPlanMatch.priceEur
+            : flowPlanMatch.priceGbp;
+        if (typeof baseCustom === "number" && baseCustom > 0) {
+          const origBrl = Number(plan.originalPrice || flowPlanMatch.price || brlAmount);
+          const ratio = origBrl > 0 && brlAmount > 0 ? Math.min(1, brlAmount / origBrl) : 1;
+          customIntlAmount = Number((baseCustom * ratio).toFixed(2));
+        }
+      }
+
       await sendCustomInternationalOfferCheckout({
         userId: params.userId,
         botId: params.botId,
@@ -1131,6 +1160,7 @@ export async function handleUpsellPurchase(params: {
         description: `Upsell · ${plan.name}`,
         successMessage: enDelivery,
         amountBrl: brlAmount,
+        customAmount: customIntlAmount,
         currency: intlCurr,
         duration: plan.duration || "Lifetime Access",
       });
