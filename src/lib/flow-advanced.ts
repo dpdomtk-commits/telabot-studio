@@ -118,11 +118,15 @@ export type AdvancedFlowConfig = {
     initialFlowEnabled: boolean;
     productName: string;
     price: number;
+    priceUsd?: number;
+    priceEur?: number;
+    priceGbp?: number;
     description: string;
     acceptButtonText: string;
     refuseButtonText: string;
     ctaMessage: string;
     media: FlowMedia[];
+    mediaMode?: "separated" | "grouped" | "showcase";
     deliveryDestination: string;
     applyToUpsell: boolean;
     applyToDownsell: boolean;
@@ -299,6 +303,7 @@ export const defaultAdvancedConfig = (): AdvancedFlowConfig => ({
     refuseButtonText: "NÃO QUERO",
     ctaMessage: "CLIQUE EM ADICIONAR ANTES QUE TIREM DO AR",
     media: [],
+    mediaMode: "separated",
     deliveryDestination: "",
     applyToUpsell: false,
     applyToDownsell: false,

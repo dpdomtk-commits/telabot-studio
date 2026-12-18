@@ -3070,7 +3070,7 @@ export function AdvancedFlowEditorPage() {
                     <div className="space-y-1.5">
                       <Label>Nome do Produto</Label>
                       <Input
-                        placeholder="Ex: Acesso VIPVitalício + Bônus"
+                        placeholder="Ex: Acesso VIP Vitalício + Bônus"
                         value={config.orderBump.productName}
                         onChange={(e) =>
                           setConfig({
@@ -3081,20 +3081,179 @@ export function AdvancedFlowEditorPage() {
                       />
                     </div>
                     <div className="space-y-1.5">
-                      <Label>Preço Adicional (R$)</Label>
+                      <Label>Preço Adicional (R$ BRL)</Label>
                       <Input
-                        type="number"
-                        step="0.01"
-                        min="0"
-                        value={config.orderBump.price}
-                        onChange={(e) =>
-                          setConfig({
-                            ...config,
-                            orderBump: { ...config.orderBump, price: Number(e.target.value) },
-                          })
-                        }
+                        type="text"
+                        inputMode="decimal"
+                        placeholder="6.99"
+                        value={priceDrafts["ob:brl"] ?? (config.orderBump.price !== undefined ? String(config.orderBump.price) : "")}
+                        className="font-mono"
+                        onChange={(e) => {
+                          const raw = e.target.value;
+                          setPriceDrafts((prev) => ({ ...prev, ["ob:brl"]: raw }));
+                          const trimmed = raw.trim();
+                          const parsed = trimmed === "" ? 0 : Number(trimmed.replace(",", "."));
+                          if (!Number.isNaN(parsed) && Number.isFinite(parsed) && parsed >= 0) {
+                            setConfig({
+                              ...config,
+                              orderBump: { ...config.orderBump, price: parsed },
+                            });
+                          }
+                        }}
+                        onBlur={() => {
+                          setPriceDrafts((prev) => {
+                            const next = { ...prev };
+                            delete next["ob:brl"];
+                            return next;
+                          });
+                        }}
                       />
                     </div>
+                  </div>
+
+                  {/* Preços Internacionais do Order Bump (USD • EUR • GBP) */}
+                  <div className="rounded-xl border border-white/10 bg-black/40 p-4 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <span className="text-xs font-bold text-white flex items-center gap-1.5">
+                        <Globe className="size-3.5 text-cyan-400" /> Preço do Order Bump por Moeda
+                      </span>
+                      <Badge variant="outline" className="text-[10px] border-cyan-500/30 text-cyan-400">
+                        USD • EUR • GBP
+                      </Badge>
+                    </div>
+                    <div className="grid gap-3 sm:grid-cols-3">
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-zinc-400">Dólares ($ USD)</Label>
+                        <Input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder={config.orderBump.price ? String(config.orderBump.price) : "6.99"}
+                          value={
+                            priceDrafts["ob:usd"] ??
+                            (config.orderBump.priceUsd !== undefined ? String(config.orderBump.priceUsd) : "")
+                          }
+                          className="bg-black/60 border-white/10 text-white text-xs h-8 font-mono"
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setPriceDrafts((prev) => ({ ...prev, ["ob:usd"]: raw }));
+                            const trimmed = raw.trim();
+                            const parsed = trimmed === "" ? undefined : Number(trimmed.replace(",", "."));
+                            if (parsed === undefined || (!Number.isNaN(parsed) && Number.isFinite(parsed))) {
+                              const { priceUsd: _drop, ...rest } = config.orderBump;
+                              setConfig({
+                                ...config,
+                                orderBump:
+                                  parsed !== undefined && parsed >= 0 ? { ...rest, priceUsd: parsed } : rest,
+                              });
+                            }
+                          }}
+                          onBlur={() => {
+                            setPriceDrafts((prev) => {
+                              const next = { ...prev };
+                              delete next["ob:usd"];
+                              return next;
+                            });
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-zinc-400">Euros (€ EUR)</Label>
+                        <Input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder={config.orderBump.price ? String(config.orderBump.price) : "6.99"}
+                          value={
+                            priceDrafts["ob:eur"] ??
+                            (config.orderBump.priceEur !== undefined ? String(config.orderBump.priceEur) : "")
+                          }
+                          className="bg-black/60 border-white/10 text-white text-xs h-8 font-mono"
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setPriceDrafts((prev) => ({ ...prev, ["ob:eur"]: raw }));
+                            const trimmed = raw.trim();
+                            const parsed = trimmed === "" ? undefined : Number(trimmed.replace(",", "."));
+                            if (parsed === undefined || (!Number.isNaN(parsed) && Number.isFinite(parsed))) {
+                              const { priceEur: _drop, ...rest } = config.orderBump;
+                              setConfig({
+                                ...config,
+                                orderBump:
+                                  parsed !== undefined && parsed >= 0 ? { ...rest, priceEur: parsed } : rest,
+                              });
+                            }
+                          }}
+                          onBlur={() => {
+                            setPriceDrafts((prev) => {
+                              const next = { ...prev };
+                              delete next["ob:eur"];
+                              return next;
+                            });
+                          }}
+                        />
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-[11px] text-zinc-400">Libras (£ GBP)</Label>
+                        <Input
+                          type="text"
+                          inputMode="decimal"
+                          placeholder={config.orderBump.price ? String(config.orderBump.price) : "6.99"}
+                          value={
+                            priceDrafts["ob:gbp"] ??
+                            (config.orderBump.priceGbp !== undefined ? String(config.orderBump.priceGbp) : "")
+                          }
+                          className="bg-black/60 border-white/10 text-white text-xs h-8 font-mono"
+                          onChange={(e) => {
+                            const raw = e.target.value;
+                            setPriceDrafts((prev) => ({ ...prev, ["ob:gbp"]: raw }));
+                            const trimmed = raw.trim();
+                            const parsed = trimmed === "" ? undefined : Number(trimmed.replace(",", "."));
+                            if (parsed === undefined || (!Number.isNaN(parsed) && Number.isFinite(parsed))) {
+                              const { priceGbp: _drop, ...rest } = config.orderBump;
+                              setConfig({
+                                ...config,
+                                orderBump:
+                                  parsed !== undefined && parsed >= 0 ? { ...rest, priceGbp: parsed } : rest,
+                              });
+                            }
+                          }}
+                          onBlur={() => {
+                            setPriceDrafts((prev) => {
+                              const next = { ...prev };
+                              delete next["ob:gbp"];
+                              return next;
+                            });
+                          }}
+                        />
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Mídia / Imagem do Order Bump */}
+                  <div className="rounded-xl border border-white/10 bg-black/30 p-4 space-y-2.5">
+                    <div className="flex items-center justify-between">
+                      <Label className="text-xs font-bold text-white">
+                        Imagem / Vídeo do Order Bump
+                      </Label>
+                      <span className="text-[11px] text-zinc-400">
+                        Exibida no Telegram junto com a oferta adicional
+                      </span>
+                    </div>
+                    <FlowMediaUploader
+                      media={config.orderBump.media}
+                      onChange={(items) =>
+                        setConfig({
+                          ...config,
+                          orderBump: { ...config.orderBump, media: items },
+                        })
+                      }
+                      mode={config.orderBump.mediaMode ?? "separated"}
+                      onModeChange={(nextMode) =>
+                        setConfig({
+                          ...config,
+                          orderBump: { ...config.orderBump, mediaMode: nextMode },
+                        })
+                      }
+                      maxItems={5}
+                    />
                   </div>
 
                   <div className="space-y-1.5">
@@ -3213,34 +3372,80 @@ export function AdvancedFlowEditorPage() {
                       </label>
                     </div>
                   </div>
-
-                  <FlowMediaUploader
-                    media={config.orderBump.media}
-                    onChange={(items) =>
-                      setConfig({
-                        ...config,
-                        orderBump: { ...config.orderBump, media: items },
-                      })
-                    }
-                    maxItems={2}
-                  />
                 </div>
 
                 {/* Live Telegram Order Bump Preview */}
                 <div className="lg:col-span-5">
-                  <div className="sticky top-6 rounded-2xl border border-border/70 bg-[#0e1621] p-4 text-white shadow-xl">
-                    <div className="mb-3 flex items-center justify-between border-b border-white/10 pb-2 text-xs text-slate-400">
+                  <div className="sticky top-6 rounded-2xl border border-border/70 bg-[#0e1621] p-4 text-white shadow-xl space-y-3">
+                    <div className="flex items-center justify-between border-b border-white/10 pb-2 text-xs text-slate-400">
                       <span className="font-semibold text-slate-200">Prévia no Telegram</span>
-                      <span className="rounded-full bg-emerald-500/15 px-2 py-0.5 text-[10px] font-semibold text-emerald-300">
-                        + {formatFlowBRL(Math.round((config.orderBump.price || 0) * 100))}
+                      <span className="rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-bold text-emerald-300">
+                        +{" "}
+                        {previewCurrency === "BRL"
+                          ? formatFlowBRL(Math.round((config.orderBump.price || 0) * 100))
+                          : formatCurrencyPrice(
+                              config.orderBump.price || 0,
+                              previewCurrency,
+                              previewCurrency === "USD"
+                                ? config.orderBump.priceUsd
+                                : previewCurrency === "EUR"
+                                ? config.orderBump.priceEur
+                                : config.orderBump.priceGbp,
+                            ).formatted}
                       </span>
                     </div>
-                    <div className="space-y-2 rounded-xl bg-[#182533] p-3.5 text-sm shadow">
-                      {config.orderBump.media.length > 0 && (
-                        <div className="rounded-lg bg-black/30 px-3 py-2 text-xs text-sky-300">
-                          📎 {config.orderBump.media.length} mídia(s) anexada(s)
-                        </div>
-                      )}
+
+                    {/* Seletor de moeda da prévia do Order Bump */}
+                    <div className="flex items-center justify-between gap-1 rounded-full border border-white/10 bg-black/40 p-1">
+                      {(["BRL", "USD", "EUR", "GBP"] as const).map((curr) => (
+                        <button
+                          key={curr}
+                          type="button"
+                          onClick={() => setPreviewCurrency(curr)}
+                          className={`flex-1 rounded-full py-1 text-[11px] font-bold transition ${
+                            previewCurrency === curr
+                              ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/50"
+                              : "text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          {curr}
+                        </button>
+                      ))}
+                    </div>
+
+                    <div className="space-y-2.5 rounded-xl bg-[#182533] p-3.5 text-sm shadow overflow-hidden">
+                      {config.orderBump.media.length > 0 && (() => {
+                        const firstMedia = config.orderBump.media[0];
+                        const src = firstMedia?.url || firstMedia?.fileId || "";
+                        const isRenderable =
+                          src.startsWith("http") || src.startsWith("data:") || src.startsWith("blob:");
+                        return (
+                          <div className="overflow-hidden rounded-lg border border-white/10 bg-black/40">
+                            {isRenderable && firstMedia?.kind === "video" ? (
+                              <video
+                                src={src}
+                                controls
+                                className="max-h-48 w-full object-cover"
+                              />
+                            ) : isRenderable ? (
+                              <img
+                                src={src}
+                                alt="Mídia do Order Bump"
+                                className="max-h-48 w-full object-cover"
+                              />
+                            ) : (
+                              <div className="px-3 py-2 text-xs text-sky-300">
+                                📎 {config.orderBump.media.length} mídia(s) anexada(s)
+                              </div>
+                            )}
+                            {config.orderBump.media.length > 1 && (
+                              <div className="bg-black/60 px-2.5 py-1 text-[10px] text-cyan-300">
+                                +{config.orderBump.media.length - 1} mídia(s) adicional(is)
+                              </div>
+                            )}
+                          </div>
+                        );
+                      })()}
                       <p className="font-semibold text-amber-300">
                         {config.orderBump.productName.trim() || "Oferta Especial (Order Bump)"}
                       </p>
@@ -3249,8 +3454,14 @@ export function AdvancedFlowEditorPage() {
                           config.orderBump.description.trim() ||
                           "Aproveite esta condição única adicionando ao seu pedido antes do pagamento."}
                       </p>
+                      {config.orderBump.description.trim() &&
+                        config.orderBump.description.trim() !== config.orderBump.ctaMessage.trim() && (
+                          <p className="whitespace-pre-wrap text-[11px] leading-relaxed text-slate-300/90">
+                            {config.orderBump.description.trim()}
+                          </p>
+                        )}
                     </div>
-                    <div className="mt-2 space-y-1.5">
+                    <div className="space-y-1.5">
                       <div className="rounded-lg bg-[#2b5278]/80 px-3 py-2 text-center text-xs font-semibold text-white">
                         {config.orderBump.acceptButtonText.trim() || "✅ Sim, adicionar ao pedido"}
                       </div>

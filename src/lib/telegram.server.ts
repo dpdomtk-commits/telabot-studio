@@ -657,10 +657,15 @@ export function encodeWebhookFlowSnapshot(cfg: any): string {
             initialFlowEnabled: Boolean(cfg.orderBump.initialFlowEnabled),
             productName: cfg.orderBump.productName || "",
             price: cfg.orderBump.price || 0,
+            ...(cfg.orderBump.priceUsd !== undefined ? { priceUsd: cfg.orderBump.priceUsd } : {}),
+            ...(cfg.orderBump.priceEur !== undefined ? { priceEur: cfg.orderBump.priceEur } : {}),
+            ...(cfg.orderBump.priceGbp !== undefined ? { priceGbp: cfg.orderBump.priceGbp } : {}),
             ctaMessage: cfg.orderBump.ctaMessage || "",
             description: cfg.orderBump.description || "",
             acceptButtonText: cfg.orderBump.acceptButtonText || "",
             refuseButtonText: cfg.orderBump.refuseButtonText || "",
+            mediaMode: cfg.orderBump.mediaMode || "separated",
+            media: compactSnapshotMedia(cfg.orderBump.media),
           }
         : undefined,
       upsell: cfg.upsell
@@ -1791,21 +1796,32 @@ export async function maybeSendOrderBumpBeforeCharge(params: {
 }): Promise<boolean> {
   const { cfg } = await getCachedBotConfig(params.botId, params.userId);
   const ob = cfg.orderBump;
-  if (!ob?.initialFlowEnabled || !(Number(ob?.price) > 0)) {
+  const isIntl = params.currency !== "BRL";
+  const bumpBrlPrice = Number(ob?.price) || 0;
+  const customBumpPrice =
+    params.currency === "USD"
+      ? ob?.priceUsd
+      : params.currency === "EUR"
+      ? ob?.priceEur
+      : params.currency === "GBP"
+      ? ob?.priceGbp
+      : undefined;
+  const effectiveBumpPrice =
+    isIntl && typeof customBumpPrice === "number" && customBumpPrice > 0 ? customBumpPrice : bumpBrlPrice;
+
+  if (!ob?.initialFlowEnabled || !(effectiveBumpPrice > 0)) {
     return false;
   }
 
   const plan =
     cfg.plans?.items?.find((p: any) => p.id === params.planId) || cfg.plans?.items?.[0];
-  const isIntl = params.currency !== "BRL";
-  const bumpBrlPrice = Number(ob.price) || 0;
 
   let bumpPriceLabel = `R$ ${bumpBrlPrice.toFixed(2).replace(".", ",")}`;
   let combinedPriceLabel = "";
 
   if (isIntl) {
     const { formatCurrencyPrice } = await import("@/lib/flow-advanced");
-    const bumpConv = formatCurrencyPrice(bumpBrlPrice, params.currency);
+    const bumpConv = formatCurrencyPrice(bumpBrlPrice, params.currency, customBumpPrice);
     bumpPriceLabel = bumpConv.formatted;
     if (plan) {
       const customPlanPrice =
@@ -1893,6 +1909,36 @@ export async function maybeSendOrderBumpBeforeCharge(params: {
 
   const mediaList = (Array.isArray(ob.media) ? ob.media : []).filter((m: any) => Boolean(m?.fileId || m?.url));
   if (mediaList.length > 0) {
+    const mode = ob.mediaMode || "separated";
+    if (mediaList.length > 1 && mode === "grouped") {
+      const groupItems = mediaList
+        .map((m: any) => ({
+          type: (m.kind === "video" || m.type === "video" ? "video" : "photo") as "photo" | "video",
+          url: resolveMediaTarget(m),
+        }))
+        .filter((m: any) => Boolean(m.url));
+      if (groupItems.length > 0) {
+        await sendMediaGroup(params.token, params.chatId, groupItems).catch(() => undefined);
+      }
+      await sendMessage(params.token, params.chatId, bumpText, markup);
+      return true;
+    }
+
+    if (mediaList.length > 1 && mode === "separated") {
+      for (const m of mediaList) {
+        const target = resolveMediaTarget(m);
+        if (!target) continue;
+        const isVideo = m.kind === "video" || m.type === "video";
+        if (isVideo) {
+          await sendVideo(params.token, params.chatId, target).catch(() => undefined);
+        } else {
+          await sendPhoto(params.token, params.chatId, target).catch(() => undefined);
+        }
+      }
+      await sendMessage(params.token, params.chatId, bumpText, markup);
+      return true;
+    }
+
     const first = mediaList[0];
     const target = resolveMediaTarget(first);
     if (target) {
@@ -1972,12 +2018,20 @@ export async function handleInternationalPlanPurchase(params: {
       : undefined;
 
   const baseConv = formatCurrencyPrice(plan.price, params.currency, customPrice);
+  const customBumpPrice =
+    params.currency === "USD"
+      ? cfg.orderBump?.priceUsd
+      : params.currency === "EUR"
+      ? cfg.orderBump?.priceEur
+      : params.currency === "GBP"
+      ? cfg.orderBump?.priceGbp
+      : undefined;
   const hasBump =
     Boolean(params.includeOrderBump) &&
     Boolean(cfg.orderBump?.initialFlowEnabled) &&
-    Number(cfg.orderBump?.price) > 0;
+    (Number(cfg.orderBump?.price) > 0 || (typeof customBumpPrice === "number" && customBumpPrice > 0));
   const bumpConv = hasBump
-    ? formatCurrencyPrice(Number(cfg.orderBump.price) || 0, params.currency)
+    ? formatCurrencyPrice(Number(cfg.orderBump.price) || 0, params.currency, customBumpPrice)
     : null;
   const totalAmount = bumpConv ? Number((baseConv.amount + bumpConv.amount).toFixed(2)) : baseConv.amount;
   const currSymbol = params.currency === "EUR" ? "€" : params.currency === "GBP" ? "£" : "$";
