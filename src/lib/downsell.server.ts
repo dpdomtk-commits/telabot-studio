@@ -11,7 +11,12 @@ import {
   buildVitrineRow,
   type VitrineScope,
 } from "@/lib/telegram.server";
-import { formatCurrencyPrice, normalizeAdvancedConfig, type SequenceStep } from "@/lib/flow-advanced";
+import {
+  formatCurrencyPrice,
+  isLegacyDefaultPixDownsell,
+  normalizeAdvancedConfig,
+  type SequenceStep,
+} from "@/lib/flow-advanced";
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 function isUuid(v?: string | null): v is string {
@@ -318,7 +323,7 @@ export async function schedulePixDownsells(params: {
     if (!cfg.downsell?.enabled) return 0;
 
     const sequences = cfg.downsell.pixSequences ?? [];
-    const activeSequences = sequences.filter((s) => s.enabled);
+    const activeSequences = sequences.filter((s) => s.enabled && !isLegacyDefaultPixDownsell(s));
     if (activeSequences.length === 0) return 0;
 
     let scheduledCount = 0;
@@ -652,12 +657,17 @@ export async function processScheduledDownsells(): Promise<{
         }
 
         const seq = item.sequence;
-        if (!seq) {
+        if (!seq || isLegacyDefaultPixDownsell(seq)) {
           await supabaseAdmin
             .from("activity_logs")
             .update({
               action: "cancelled",
-              metadata: { ...item, status: "cancelled", cancelled_at: nowIso, cancellation_reason: "missing_sequence" },
+              metadata: {
+                ...item,
+                status: "cancelled",
+                cancelled_at: nowIso,
+                cancellation_reason: !seq ? "missing_sequence" : "legacy_default_pix_disabled",
+              },
             })
             .eq("id", row.id);
           result.cancelled++;
@@ -720,35 +730,43 @@ export async function processScheduledDownsells(): Promise<{
         const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
         const cbPrefix = isUpsell ? "upsell_pay" : "downsell_pay";
 
-        for (const plan of offerPlans) {
-          const brlPrice = Number(plan.discountPrice || plan.originalPrice || 0);
-          const flowPlanMatch = flowCfg?.plans?.items?.find((fp) => fp.id === plan.id);
-          let customIntl: number | undefined;
-          if (lang === "en" && flowPlanMatch) {
-            const baseCustom =
-              intlCurrency === "USD"
-                ? flowPlanMatch.priceUsd
-                : intlCurrency === "EUR"
-                  ? flowPlanMatch.priceEur
-                  : flowPlanMatch.priceGbp;
-            if (typeof baseCustom === "number" && baseCustom > 0) {
-              const origBrl = Number(plan.originalPrice || flowPlanMatch.price || brlPrice);
-              const ratio = origBrl > 0 && brlPrice > 0 ? Math.min(1, brlPrice / origBrl) : 1;
-              customIntl = Number((baseCustom * ratio).toFixed(2));
+        const preparedOfferPlans = offerPlans
+          .map((plan) => {
+            const brlPrice = Number(plan.discountPrice || plan.originalPrice || 0);
+            const flowPlanMatch = flowCfg?.plans?.items?.find((fp) => fp.id === plan.id);
+            let customIntl: number | undefined;
+            if (lang === "en" && flowPlanMatch) {
+              const baseCustom =
+                intlCurrency === "USD"
+                  ? flowPlanMatch.priceUsd
+                  : intlCurrency === "EUR"
+                    ? flowPlanMatch.priceEur
+                    : flowPlanMatch.priceGbp;
+              if (typeof baseCustom === "number" && baseCustom > 0) {
+                const origBrl = Number(plan.originalPrice || flowPlanMatch.price || brlPrice);
+                const ratio = origBrl > 0 && brlPrice > 0 ? Math.min(1, brlPrice / origBrl) : 1;
+                customIntl = Number((baseCustom * ratio).toFixed(2));
+              }
             }
-          }
-          let btnLabel: string;
-          if (lang === "en") {
-            const conv = formatCurrencyPrice(brlPrice, intlCurrency, customIntl);
-            btnLabel = `🔥 ${plan.name} — ${conv.formatted}`;
-          } else {
-            btnLabel = `🔥 ${plan.name} por R$ ${brlPrice.toFixed(2).replace(".", ",")}`;
-          }
-          const cbData = `${cbPrefix}:${seq.id}:${plan.id}`.slice(0, 64);
+            const conv = lang === "en" ? formatCurrencyPrice(brlPrice, intlCurrency, customIntl) : null;
+            const sortPrice = conv ? conv.amount : brlPrice;
+            const btnLabel = conv
+              ? `🔥 ${plan.name} — ${conv.formatted}`
+              : `🔥 ${plan.name} por R$ ${brlPrice.toFixed(2).replace(".", ",")}`;
+            return {
+              plan,
+              sortPrice,
+              btnLabel,
+              cbData: `${cbPrefix}:${seq.id}:${plan.id}`.slice(0, 64),
+            };
+          })
+          .sort((a, b) => a.sortPrice - b.sortPrice);
+
+        for (const entry of preparedOfferPlans) {
           inline_keyboard.push([
             {
-              text: btnLabel,
-              callback_data: cbData,
+              text: entry.btnLabel,
+              callback_data: entry.cbData,
             },
           ]);
         }

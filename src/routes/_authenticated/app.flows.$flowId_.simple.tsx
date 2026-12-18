@@ -54,6 +54,7 @@ import {
   normalizeAdvancedConfig,
   compileAdvancedConfig,
   formatCurrencyPrice,
+  sortPlansByPrice,
   type AdvancedFlowConfig,
   type SequenceStep,
 } from "@/lib/flow-advanced";
@@ -1100,7 +1101,7 @@ export function AdvancedFlowEditorPage() {
                     {bilingualTab === "pt" ? (
                       /* Em Português: Todos os planos diretamente abaixo da copy */
                       <div className="space-y-1.5">
-                        {config.plans.items.slice(0, 3).map((p) => (
+                        {sortPlansByPrice(config.plans.items, "BRL").slice(0, 3).map((p) => (
                           <div
                             key={p.id}
                             className="w-full py-2 rounded-xl bg-[#2481cc] hover:bg-[#2072b4] text-white text-center font-bold text-xs shadow cursor-pointer transition truncate px-2"
@@ -1683,7 +1684,7 @@ export function AdvancedFlowEditorPage() {
                     <div className="rounded-xl border border-white/10 bg-[#161a23]/90 p-3.5 space-y-2.5 shadow-inner">
                       {previewCurrency === "BRL" ? (
                         <>
-                          {config.plans.items.map((plan, idx) => {
+                          {sortPlansByPrice(config.plans.items, "BRL").map((plan, idx) => {
                             const priceFormatted = Number(plan.price || 0).toLocaleString("pt-BR", {
                               minimumFractionDigits: 2,
                               maximumFractionDigits: 2,
@@ -1715,7 +1716,7 @@ export function AdvancedFlowEditorPage() {
                         </>
                       ) : (
                         <>
-                          {config.plans.items.map((plan, idx) => {
+                          {sortPlansByPrice(config.plans.items, previewCurrency).map((plan, idx) => {
                             const customPrice =
                               previewCurrency === "USD"
                                 ? plan.priceUsd

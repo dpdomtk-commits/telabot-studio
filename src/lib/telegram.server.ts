@@ -1324,7 +1324,7 @@ function telegramButtonStyle(buttonColor?: string): "primary" | "success" | "dan
 }
 
 export function buildBrlPlansPayload(cfg: any) {
-  const planItems = cfg.plans?.items?.length
+  const rawPlanItems = cfg.plans?.items?.length
     ? cfg.plans.items
     : [
         {
@@ -1335,6 +1335,7 @@ export function buildBrlPlansPayload(cfg: any) {
           buttonColor: "blue",
         },
       ];
+  const planItems = [...rawPlanItems].sort((a: any, b: any) => (Number(a?.price) || 0) - (Number(b?.price) || 0));
 
   const text =
     cfg.welcome?.messagePt?.trim() ||
@@ -1540,13 +1541,14 @@ export async function handleCurrencySelect(params: {
     ]);
     return;
   }
-  const { formatCurrencyPrice } = await import("@/lib/flow-advanced");
+  const { formatCurrencyPrice, sortPlansByPrice } = await import("@/lib/flow-advanced");
 
-  const planItems = cfg.plans?.items?.length
+  const rawPlanItems = cfg.plans?.items?.length
     ? cfg.plans.items
     : [
         { id: "plan-1", name: "VIP ACCESS", price: 29.9, duration: "Lifetime Access" },
       ];
+  const planItems = sortPlansByPrice(rawPlanItems, params.currency);
 
   const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string; style?: string }>> = [];
 
@@ -1727,12 +1729,13 @@ export async function sendIntlPlansMenu(
   currency: "USD" | "EUR" | "GBP",
   isFirstGreeting = true
 ) {
-  const { formatCurrencyPrice } = await import("@/lib/flow-advanced");
-  const planItems = cfg.plans?.items?.length
+  const { formatCurrencyPrice, sortPlansByPrice } = await import("@/lib/flow-advanced");
+  const rawPlanItems = cfg.plans?.items?.length
     ? cfg.plans.items
     : [
         { id: "plan-1", name: "VIP ACCESS", price: 29.9, duration: "Lifetime Access" },
       ];
+  const planItems = sortPlansByPrice(rawPlanItems, currency);
 
   const text =
     `Hello! Welcome! 👋\n\n` +
@@ -3223,33 +3226,45 @@ async function dispatchConfiguredUpsells(
     const { translateToEnglish } = await import("@/lib/downsell.server");
 
     const rows: Array<Array<{ text: string; callback_data: string }>> = [];
-    for (const up of upPlans) {
-      if (!up?.name?.trim()) continue;
-      const brlPrice = Number(up.discountPrice) || Number(up.originalPrice) || 19.9;
-      let customIntlPrice: number | undefined;
-      if (isEn && Array.isArray(sc?.["plans"]?.items)) {
-        const flowPlanMatch = sc["plans"].items.find((fp: any) => fp.id === up.id);
-        if (flowPlanMatch) {
-          const baseCustom =
-            intlCurr === "USD"
-              ? flowPlanMatch.priceUsd
-              : intlCurr === "EUR"
-              ? flowPlanMatch.priceEur
-              : flowPlanMatch.priceGbp;
-          if (typeof baseCustom === "number" && baseCustom > 0) {
-            const origBrl = Number(up.originalPrice || flowPlanMatch.price || brlPrice);
-            const ratio = origBrl > 0 && brlPrice > 0 ? Math.min(1, brlPrice / origBrl) : 1;
-            customIntlPrice = Number((baseCustom * ratio).toFixed(2));
+    const preparedUpsells = upPlans
+      .filter((up: any) => Boolean(up?.name?.trim()))
+      .map((up: any) => {
+        const brlPrice = Number(up.discountPrice) || Number(up.originalPrice) || 19.9;
+        let customIntlPrice: number | undefined;
+        if (isEn && Array.isArray(sc?.["plans"]?.items)) {
+          const flowPlanMatch = sc["plans"].items.find((fp: any) => fp.id === up.id);
+          if (flowPlanMatch) {
+            const baseCustom =
+              intlCurr === "USD"
+                ? flowPlanMatch.priceUsd
+                : intlCurr === "EUR"
+                ? flowPlanMatch.priceEur
+                : flowPlanMatch.priceGbp;
+            if (typeof baseCustom === "number" && baseCustom > 0) {
+              const origBrl = Number(up.originalPrice || flowPlanMatch.price || brlPrice);
+              const ratio = origBrl > 0 && brlPrice > 0 ? Math.min(1, brlPrice / origBrl) : 1;
+              customIntlPrice = Number((baseCustom * ratio).toFixed(2));
+            }
           }
         }
-      }
-      const btnText = isEn
-        ? `🔥 ${up.name.trim().slice(0, 24)} — ${formatCurrencyPrice(brlPrice, intlCurr, customIntlPrice).formatted}`
-        : `🔥 ${up.name.trim().slice(0, 24)} — R$ ${brlPrice.toFixed(2).replace(".", ",")}`;
-      rows.push([
-        {
+        const conv = isEn ? formatCurrencyPrice(brlPrice, intlCurr, customIntlPrice) : null;
+        const sortPrice = conv ? conv.amount : brlPrice;
+        const btnText = conv
+          ? `🔥 ${up.name.trim().slice(0, 24)} — ${conv.formatted}`
+          : `🔥 ${up.name.trim().slice(0, 24)} — R$ ${brlPrice.toFixed(2).replace(".", ",")}`;
+        return {
+          sortPrice,
           text: btnText,
           callback_data: `upsell_pay:${seq.id}:${up.id}`.slice(0, 64),
+        };
+      })
+      .sort((a: { sortPrice: number }, b: { sortPrice: number }) => a.sortPrice - b.sortPrice);
+
+    for (const upBtn of preparedUpsells) {
+      rows.push([
+        {
+          text: upBtn.text,
+          callback_data: upBtn.callback_data,
         },
       ]);
     }

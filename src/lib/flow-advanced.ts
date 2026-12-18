@@ -280,31 +280,7 @@ export const defaultAdvancedConfig = (): AdvancedFlowConfig => ({
         ],
       },
     ],
-    pixSequences: [
-      {
-        id: "seq-down-pix-1",
-        title: "Downsell PIX Pendente #1",
-        enabled: true,
-        triggerType: "pix_pending",
-        delayValue: 30,
-        delayUnit: "minutes",
-        targetBots: ["all"],
-        media: [],
-        mediaMode: "separated",
-        message: "Notamos que seu PIX está quase expirando! Para você não perder, reduzi o valor para finalizarmos agora:",
-        discountType: "fixed",
-        discountValue: 5,
-        plans: [
-          {
-            id: "down-pix-p1",
-            name: "PIX COM SUPER DESCONTO",
-            duration: "Vitalício",
-            originalPrice: 12.99,
-            discountPrice: 7.99,
-          },
-        ],
-      },
-    ],
+    pixSequences: [],
     sequences: [],
   },
   orderBump: {
@@ -387,6 +363,33 @@ export const defaultAdvancedConfig = (): AdvancedFlowConfig => ({
   },
 });
 
+export function isLegacyDefaultPixDownsell(seq: Partial<SequenceStep> | null | undefined): boolean {
+  if (!seq) return false;
+  const msg = String(seq.message || "").trim().toLowerCase();
+  const hasLegacyMsg = msg.includes("notamos que seu pix está quase expirando");
+  const hasLegacyPlan =
+    Array.isArray(seq.plans) &&
+    seq.plans.some((p) => String(p?.name || "").trim().toUpperCase() === "PIX COM SUPER DESCONTO");
+  return seq.id === "seq-down-pix-1" || hasLegacyMsg || hasLegacyPlan;
+}
+
+export function sortPlansByPrice<
+  T extends { price?: number; priceUsd?: number; priceEur?: number; priceGbp?: number }
+>(items: T[], currency: "BRL" | "USD" | "EUR" | "GBP" = "BRL"): T[] {
+  const effectivePrice = (plan: T): number => {
+    const brl = Number(plan.price) || 0;
+    if (currency === "BRL") return brl;
+    const custom =
+      currency === "USD"
+        ? plan.priceUsd
+        : currency === "EUR"
+          ? plan.priceEur
+          : plan.priceGbp;
+    return formatCurrencyPrice(brl, currency, custom).amount;
+  };
+  return [...items].sort((a, b) => effectivePrice(a) - effectivePrice(b));
+}
+
 export function normalizeAdvancedConfig(raw: unknown): AdvancedFlowConfig {
   const base = defaultAdvancedConfig();
   if (!raw || typeof raw !== "object") return base;
@@ -399,11 +402,12 @@ export function normalizeAdvancedConfig(raw: unknown): AdvancedFlowConfig {
       ? rawDownsell.sequences.filter((s) => s.triggerType === "start")
       : base.downsell.startSequences;
 
-  const pixSequences = Array.isArray(rawDownsell.pixSequences)
+  const rawPixSequences = Array.isArray(rawDownsell.pixSequences)
     ? rawDownsell.pixSequences
     : rawDownsell.sequences?.filter((s) => s.triggerType !== "start")?.length
       ? rawDownsell.sequences.filter((s) => s.triggerType !== "start")
       : base.downsell.pixSequences;
+  const pixSequences = rawPixSequences.filter((s) => !isLegacyDefaultPixDownsell(s));
 
   const rawRemarketing = (value.remarketing ?? {}) as Partial<AdvancedFlowConfig["remarketing"]>;
   const remarketingSequences = Array.isArray(rawRemarketing.sequences) && rawRemarketing.sequences.length > 0
@@ -457,6 +461,7 @@ export function normalizeAdvancedConfig(raw: unknown): AdvancedFlowConfig {
       ...(item.stripeMode !== undefined ? { stripeMode: item.stripeMode } : {}),
     };
   });
+  const sortedPlanItems = sortPlansByPrice(normalizedPlanItems, "BRL");
 
   return {
     ...base,
@@ -483,7 +488,7 @@ export function normalizeAdvancedConfig(raw: unknown): AdvancedFlowConfig {
     plans: {
       ...base.plans,
       ...(value.plans ?? {}),
-      items: normalizedPlanItems,
+      items: sortedPlanItems,
     },
     upsell: { ...base.upsell, ...(value.upsell ?? {}) },
     downsell: {
