@@ -207,41 +207,14 @@ export async function scheduleStartDownsells(params: {
     const activeSequences = sequences.filter((s) => s.enabled);
     if (activeSequences.length === 0) return 0;
 
-    // Verifica se o lead já tem pedido pago aprovado antes de agendar (somente se leadId for UUID válido)
-    if (isUuid(params.leadId)) {
-      const { data: paid } = await supabaseAdmin
-        .from("payments")
-        .select("id")
-        .eq("lead_id", params.leadId)
-        .eq("status", "approved")
-        .limit(1)
-        .maybeSingle();
-
-      if (paid) {
-        console.log(`[downsell] Lead ${params.leadId} já possui pedido pago aprovado. Ignorando agendamento de /start.`);
-        return 0;
-      }
-    }
-
     let scheduledCount = 0;
     const now = Date.now();
+    const nowIso = new Date(now).toISOString();
 
     for (const seq of activeSequences) {
       const delayMs = computeDelayMs(seq);
       const scheduledFor = new Date(now + delayMs).toISOString();
       const dedupKey = `start:${params.botId}:${params.chatId}:${seq.id}`;
-
-      // Evita duplicidade se já houver agendamento pendente para a mesma sequência
-      const { data: existing } = await supabaseAdmin
-        .from("activity_logs")
-        .select("id")
-        .eq("entity", "scheduled_downsell")
-        .eq("action", "pending")
-        .eq("metadata->>dedup_key", dedupKey)
-        .limit(1)
-        .maybeSingle();
-
-      if (existing) continue;
 
       const payload: DownsellItem = {
         id: `ds-start-${now}-${Math.random().toString(36).slice(2, 7)}`,
@@ -257,8 +230,30 @@ export async function scheduleStartDownsells(params: {
         scheduled_for: scheduledFor,
         status: "pending",
         sequence: seq,
-        created_at: new Date(now).toISOString(),
+        created_at: nowIso,
       };
+
+      // Se já houver agendamento pendente para este /start, reinicia a contagem a partir do novo /start
+      const { data: existing } = await supabaseAdmin
+        .from("activity_logs")
+        .select("id")
+        .eq("entity", "scheduled_downsell")
+        .eq("action", "pending")
+        .eq("metadata->>dedup_key", dedupKey)
+        .limit(1)
+        .maybeSingle();
+
+      if (existing?.id) {
+        const { error: updErr } = await supabaseAdmin
+          .from("activity_logs")
+          .update({
+            entity_id: isUuid(params.leadId) ? params.leadId : null,
+            metadata: payload as unknown as Record<string, unknown>,
+          })
+          .eq("id", existing.id);
+        if (!updErr) scheduledCount++;
+        continue;
+      }
 
       const { error: insErr } = await supabaseAdmin.from("activity_logs").insert({
         user_id: params.userId,
@@ -561,15 +556,17 @@ export async function processScheduledDownsells(): Promise<{
       try {
         const isUpsell = row.entity === "scheduled_upsell" || item.trigger_type === "upsell";
 
-        // 1. Para Downsells: se o lead já pagou, cancela imediatamente (Upsells NÃO cancelam!)
+        // 1. Para Downsells: se o lead pagou APÓS o /start ou geração do PIX que agendou este downsell, cancela (Upsells NÃO cancelam!)
         if (!isUpsell && isUuid(item.lead_id)) {
-          const { data: paid } = await supabaseAdmin
+          let paidQuery = supabaseAdmin
             .from("payments")
             .select("id")
             .eq("lead_id", item.lead_id)
-            .eq("status", "approved")
-            .limit(1)
-            .maybeSingle();
+            .eq("status", "approved");
+          if (item.created_at) {
+            paidQuery = paidQuery.gte("paid_at", item.created_at);
+          }
+          const { data: paid } = await paidQuery.limit(1).maybeSingle();
 
           if (paid) {
             await supabaseAdmin
@@ -628,9 +625,14 @@ export async function processScheduledDownsells(): Promise<{
           continue;
         }
 
-        // Respeita filtro targetBots se configurado na sequência
+        // Respeita filtro targetBots se configurado para bots específicos (ignora quando contém "all")
         const targetBots = (seq as any).targetBots as string[] | undefined;
-        if (Array.isArray(targetBots) && targetBots.length > 0 && !targetBots.includes(item.bot_id)) {
+        if (
+          Array.isArray(targetBots) &&
+          targetBots.length > 0 &&
+          !targetBots.includes("all") &&
+          !targetBots.includes(item.bot_id)
+        ) {
           await supabaseAdmin
             .from("activity_logs")
             .update({
