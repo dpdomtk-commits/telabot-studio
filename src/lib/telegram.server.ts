@@ -336,8 +336,14 @@ export async function editMessageMedia(
   return result;
 }
 
-function resolveMediaTarget(m: { fileId?: string; url?: string }): string {
-  if (m.fileId && !m.fileId.startsWith("data:") && !m.fileId.startsWith("local_")) {
+function resolveMediaTarget(
+  m: { fileId?: string; url?: string; telegramFileIds?: Record<string, string> },
+  botId?: string,
+): string {
+  if (botId && m.telegramFileIds && typeof m.telegramFileIds[botId] === "string" && m.telegramFileIds[botId]) {
+    return m.telegramFileIds[botId]!;
+  }
+  if (m.fileId && !m.fileId.startsWith("data:") && !m.fileId.startsWith("local_") && !m.fileId.startsWith("http")) {
     return m.fileId;
   }
   if (m.url && !m.url.startsWith("local_")) {
@@ -989,8 +995,9 @@ export async function setLeadPreferences(
 export async function sendWelcomeMedia(
   token: string,
   chatId: number,
-  welcomeMedia: Array<{ fileId?: string; url?: string; kind?: "image" | "video" | "audio"; caption?: string }>,
-  mediaMode: "separated" | "grouped" | "showcase" = "separated"
+  welcomeMedia: Array<{ fileId?: string; url?: string; telegramFileIds?: Record<string, string>; kind?: "image" | "video" | "audio"; caption?: string }>,
+  mediaMode: "separated" | "grouped" | "showcase" = "separated",
+  botId?: string,
 ) {
   if (!welcomeMedia || welcomeMedia.length === 0) return;
 
@@ -1001,7 +1008,7 @@ export async function sendWelcomeMedia(
       .slice(0, 10)
       .map((m) => ({
         type: (m.kind === "video" ? "video" : "photo") as "photo" | "video",
-        url: resolveMediaTarget(m),
+        url: resolveMediaTarget(m, botId),
         caption: m.caption || "",
       }))
       .filter((m) => Boolean(m.url));
@@ -1012,7 +1019,7 @@ export async function sendWelcomeMedia(
   }
 
   for (const m of welcomeMedia) {
-    const target = resolveMediaTarget(m);
+    const target = resolveMediaTarget(m, botId);
     if (target) {
       try {
         if (m.kind === "video") {
@@ -1033,22 +1040,32 @@ async function persistUpgradedMediaFileIds(
   mediaTargets: Array<{ item: any; target: string }>,
   webhookCtx?: { botId: string; userId: string; token: string },
 ) {
-  if (mediaTargets.length === 0) return;
+  if (mediaTargets.length === 0 || !webhookCtx?.botId || !webhookCtx?.token) return;
   let changed = false;
 
   for (const { item, target } of mediaTargets) {
-    if (!target.startsWith("data:")) continue;
-    const cachedId = telegramFileIdCache.get(target);
-    if (cachedId && !cachedId.startsWith("data:")) {
-      item.fileId = cachedId;
-      item.url = cachedId;
+    if (!target) continue;
+    const cachedId = getCachedTelegramFileId(webhookCtx.token, target);
+    if (!cachedId || cachedId === target || cachedId.startsWith("data:") || cachedId.startsWith("http")) {
+      continue;
+    }
+    const existingMap =
+      item.telegramFileIds && typeof item.telegramFileIds === "object"
+        ? { ...item.telegramFileIds }
+        : {};
+    if (existingMap[webhookCtx.botId] !== cachedId) {
+      existingMap[webhookCtx.botId] = cachedId;
+      item.telegramFileIds = existingMap;
+      if (target.startsWith("data:")) {
+        item.fileId = cachedId;
+      }
       changed = true;
     }
   }
 
   if (!changed) return;
 
-  const jobs: Array<Promise<unknown>> = [];
+  setCachedBotConfig(webhookCtx.botId, flow, cfg);
 
   if (flow?.id && flow.simple_config && typeof flow.simple_config === "object") {
     const sc = flow.simple_config as Record<string, any>;
@@ -1060,26 +1077,9 @@ async function persistUpgradedMediaFileIds(
       },
     };
     flow.simple_config = nextConfig;
-    jobs.push(supabaseAdmin.from("flows").update({ simple_config: nextConfig as never }).eq("id", flow.id));
-  }
-
-  if (webhookCtx?.botId && webhookCtx?.token) {
-    setCachedBotConfig(webhookCtx.botId, flow, cfg);
-    const existingSecret = botDbCache.get(webhookCtx.botId)?.webhook_secret ?? null;
-    const updatedHookUrl = buildBotWebhookUrl({
-      botId: webhookCtx.botId,
-      token: webhookCtx.token,
-      userId: webhookCtx.userId,
-      secret: existingSecret,
-      cfg,
-    });
-    jobs.push(setWebhook(webhookCtx.token, updatedHookUrl, existingSecret ?? ""));
-  }
-
-  if (jobs.length > 0) {
     await Promise.race([
-      Promise.allSettled(jobs),
-      new Promise((resolve) => setTimeout(resolve, 600)),
+      supabaseAdmin.from("flows").update({ simple_config: nextConfig as never }).eq("id", flow.id),
+      new Promise((resolve) => setTimeout(resolve, 400)),
     ]).catch((err) => console.warn("[persist-media-fileid-warn]", err));
   }
 }
@@ -1132,7 +1132,7 @@ export async function handleTelegramStart(params: {
   if (mediaList.length === 1) {
     const m = mediaList[0];
     const isVideo = m.kind === "video" || m.type === "video";
-    const primaryTarget = resolveMediaTarget(m);
+    const primaryTarget = resolveMediaTarget(m, params.botId);
     const candidateTargets = [
       primaryTarget,
       typeof m.url === "string" && m.url && m.url !== primaryTarget && !m.url.startsWith("local_") ? m.url : "",
@@ -1193,7 +1193,7 @@ export async function handleTelegramStart(params: {
   if (mediaMode === "showcase" && mediaList.length > 1) {
     const first = mediaList[0];
     const isVideo = first.kind === "video" || first.type === "video";
-    const primaryTarget = resolveMediaTarget(first);
+    const primaryTarget = resolveMediaTarget(first, params.botId);
     const candidateTargets = [
       primaryTarget,
       typeof first.url === "string" && first.url && first.url !== primaryTarget && !first.url.startsWith("local_")
@@ -1245,10 +1245,10 @@ export async function handleTelegramStart(params: {
   // MODO AGRUPADAS (Álbum em grade do Telegram) ou SEPARADAS (1 mensagem por mídia)
   if (mediaList.length > 1) {
     for (const m of mediaList) {
-      const target = resolveMediaTarget(m);
+      const target = resolveMediaTarget(m, params.botId);
       if (target) usedTargets.push({ item: m, target });
     }
-    await sendWelcomeMedia(params.token, params.chatId, mediaList, mediaMode);
+    await sendWelcomeMedia(params.token, params.chatId, mediaList, mediaMode, params.botId);
   }
 
   await sendMessage(params.token, params.chatId, welcomeText, languageMarkup);
@@ -1294,7 +1294,7 @@ export async function handleVitrineNavigation(params: {
 
   const safeIdx = ((params.targetIdx % mediaList.length) + mediaList.length) % mediaList.length;
   const targetMedia = mediaList[safeIdx];
-  const mediaRef = resolveMediaTarget(targetMedia);
+  const mediaRef = resolveMediaTarget(targetMedia, params.botId);
   if (!mediaRef) return;
 
   const kind: "photo" | "video" =
@@ -1408,9 +1408,11 @@ export async function handleLanguageSelect(params: {
   leadId: string;
   chatId: number;
   messageId?: number | undefined;
+  isMediaMessage?: boolean | undefined;
   language: "pt" | "en";
 }) {
-  await setLeadPreferences(
+  // Grava preferência em paralelo com a resposta do Telegram (0ms de bloqueio no clique do lead!)
+  const savePrefsPromise = setLeadPreferences(
     params.userId,
     params.leadId,
     {
@@ -1429,8 +1431,8 @@ export async function handleLanguageSelect(params: {
     : currencyPrompt;
 
   const welcomeMediaList = getValidWelcomeMedia(cfg);
-  const hasWelcomeMedia = welcomeMediaList.length > 0;
-  const isVitrineWelcome = cfg.welcome?.mediaMode === "showcase" && welcomeMediaList.length > 1;
+  const hasWelcomeMedia = params.isMediaMessage !== undefined ? params.isMediaMessage : welcomeMediaList.length > 0;
+  const isVitrineWelcome = hasWelcomeMedia && cfg.welcome?.mediaMode === "showcase" && welcomeMediaList.length > 1;
   const vitrineWelcomeRow = isVitrineWelcome
     ? [buildVitrineRow("w", 0, 0, welcomeMediaList.length)]
     : [];
@@ -1458,35 +1460,39 @@ export async function handleLanguageSelect(params: {
     },
   };
 
-  if (params.messageId && payload.text.length <= 1024) {
-    if (hasWelcomeMedia) {
-      const capRes = await editMessageCaption(
-        params.token,
-        params.chatId,
-        params.messageId,
-        payload.text,
-        payload.replyMarkup,
-      );
-      if (capRes.ok) return;
+  const replyPromise = (async () => {
+    if (params.messageId && payload.text.length <= 1024) {
+      if (hasWelcomeMedia) {
+        const capRes = await editMessageCaption(
+          params.token,
+          params.chatId,
+          params.messageId,
+          payload.text,
+          payload.replyMarkup,
+        );
+        if (capRes.ok) return;
+      } else {
+        const txtRes = await editMessageText(
+          params.token,
+          params.chatId,
+          params.messageId,
+          payload.text,
+          payload.replyMarkup,
+        );
+        if (txtRes.ok) return;
+      }
     }
 
-    const txtRes = await editMessageText(
-      params.token,
-      params.chatId,
-      params.messageId,
-      payload.text,
-      payload.replyMarkup,
-    );
-    if (txtRes.ok) return;
-  }
+    if (params.messageId) {
+      editMessageReplyMarkup(params.token, params.chatId, params.messageId, {
+        inline_keyboard: [],
+      }).catch(() => undefined);
+    }
 
-  if (params.messageId) {
-    editMessageReplyMarkup(params.token, params.chatId, params.messageId, {
-      inline_keyboard: [],
-    }).catch(() => undefined);
-  }
+    await sendMessage(params.token, params.chatId, payload.text, payload.replyMarkup);
+  })();
 
-  await sendMessage(params.token, params.chatId, payload.text, payload.replyMarkup);
+  await Promise.allSettled([replyPromise, savePrefsPromise]);
 }
 
 /**
@@ -1502,11 +1508,11 @@ export async function handleCurrencySelect(params: {
   leadId: string;
   chatId: number;
   messageId?: number | undefined;
+  isMediaMessage?: boolean | undefined;
   currency: "BRL" | "USD" | "EUR" | "GBP";
 }) {
-  // Mostra digitando imediatamente pro lead
-  sendChatAction(params.token, params.chatId, "typing").catch(() => undefined);
-  await setLeadPreferences(
+  // Grava preferência em paralelo com o envio no Telegram para resposta instantânea
+  const savePrefsPromise = setLeadPreferences(
     params.userId,
     params.leadId,
     {
@@ -1518,17 +1524,20 @@ export async function handleCurrencySelect(params: {
 
   const { cfg } = await getCachedBotConfig(params.botId, params.userId);
   if (params.currency === "BRL") {
-    await sendBrlPlansMenu(
-      {
-        userId: params.userId,
-        botId: params.botId,
-        token: params.token,
-        leadId: params.leadId,
-        chatId: params.chatId,
-      },
-      cfg,
-      false,
-    );
+    await Promise.allSettled([
+      sendBrlPlansMenu(
+        {
+          userId: params.userId,
+          botId: params.botId,
+          token: params.token,
+          leadId: params.leadId,
+          chatId: params.chatId,
+        },
+        cfg,
+        false,
+      ),
+      savePrefsPromise,
+    ]);
     return;
   }
   const { formatCurrencyPrice } = await import("@/lib/flow-advanced");
@@ -1575,8 +1584,8 @@ export async function handleCurrencySelect(params: {
 
   // Substituição in-place mantendo a mídia (e a Vitrine ◀️/▶️ se ativa) intacta
   const welcomeMediaList = getValidWelcomeMedia(cfg);
-  const hasWelcomeMedia = welcomeMediaList.length > 0;
-  const isVitrineWelcome = cfg.welcome?.mediaMode === "showcase" && welcomeMediaList.length > 1;
+  const hasWelcomeMedia = params.isMediaMessage !== undefined ? params.isMediaMessage : welcomeMediaList.length > 0;
+  const isVitrineWelcome = hasWelcomeMedia && cfg.welcome?.mediaMode === "showcase" && welcomeMediaList.length > 1;
   const finalKeyboard = isVitrineWelcome
     ? [buildVitrineRow("w", 0, 0, welcomeMediaList.length), ...inline_keyboard]
     : inline_keyboard;
@@ -1584,36 +1593,41 @@ export async function handleCurrencySelect(params: {
     cfg.welcome?.messageEn?.trim() ||
     `⭐ Choose your VIP plan (${params.currency}):`;
 
-  if (params.messageId) {
-    if (plansTextEn.length <= 1024) {
-      if (hasWelcomeMedia) {
-        const capRes = await editMessageCaption(
-          params.token,
-          params.chatId,
-          params.messageId,
-          plansTextEn,
-          { inline_keyboard: finalKeyboard },
-        );
-        if (capRes.ok) return;
+  const replyPromise = (async () => {
+    if (params.messageId) {
+      if (plansTextEn.length <= 1024) {
+        if (hasWelcomeMedia) {
+          const capRes = await editMessageCaption(
+            params.token,
+            params.chatId,
+            params.messageId,
+            plansTextEn,
+            { inline_keyboard: finalKeyboard },
+          );
+          if (capRes.ok) return;
+        } else {
+          const txtRes = await editMessageText(
+            params.token,
+            params.chatId,
+            params.messageId,
+            plansTextEn,
+            { inline_keyboard: finalKeyboard },
+          );
+          if (txtRes.ok) return;
+        }
       }
-      const txtRes = await editMessageText(
-        params.token,
-        params.chatId,
-        params.messageId,
-        plansTextEn,
-        { inline_keyboard: finalKeyboard },
-      );
-      if (txtRes.ok) return;
+
+      const editRes = await editMessageReplyMarkup(params.token, params.chatId, params.messageId, {
+        inline_keyboard: finalKeyboard,
+      });
+      if (editRes.ok) return;
     }
 
-    const editRes = await editMessageReplyMarkup(params.token, params.chatId, params.messageId, {
-      inline_keyboard: finalKeyboard,
-    });
-    if (editRes.ok) return;
-  }
+    // Fallback caso a mensagem não suporte edição de botões ou não tenha messageId
+    await sendIntlPlansMenu(params, cfg, params.currency, false);
+  })();
 
-  // Fallback caso a mensagem não suporte edição de botões ou não tenha messageId
-  await sendIntlPlansMenu(params, cfg, params.currency, false);
+  await Promise.allSettled([replyPromise, savePrefsPromise]);
 }
 
 /**

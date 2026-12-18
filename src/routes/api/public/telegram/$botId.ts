@@ -621,6 +621,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
           }
 
           // 1. Seleção de Idioma (🇧🇷 Português / 🇺🇸 English)
+          const cbIsMedia = Boolean((cb?.message as any)?.photo || (cb?.message as any)?.video);
           if (data === "lang:pt" || data === "lang:en") {
             await handleLanguageSelect({
               userId: bot.user_id,
@@ -629,6 +630,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
               leadId,
               chatId,
               messageId: cbMessageId,
+              isMediaMessage: cbIsMedia,
               language: data === "lang:pt" ? "pt" : "en",
             });
             return Response.json({ ok: true });
@@ -644,6 +646,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
               leadId,
               chatId,
               messageId: cbMessageId,
+              isMediaMessage: cbIsMedia,
               currency,
             });
             return Response.json({ ok: true });
