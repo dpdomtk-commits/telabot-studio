@@ -4,7 +4,7 @@ import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 
-const CASHLINKS_URL = "https://gerador-links-slugs.vercel.app/painel";
+const CASHLINKS_URL = "https://clickherevids.vercel.app/painel";
 
 export const Route = createFileRoute("/_authenticated/app/redirects")({
   head: () => ({
