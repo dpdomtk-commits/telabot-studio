@@ -12,5 +12,9 @@
       "path": "/api/public/cron/downsells",
       "schedule": "0 3 * * *"
     }
+  ],
+  "rewrites": [
+    { "source": "/links", "destination": "/links/index.html" },
+    { "source": "/links/", "destination": "/links/index.html" }
   ]
 }
