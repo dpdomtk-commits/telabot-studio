@@ -727,8 +727,17 @@ export async function processScheduledDownsells(): Promise<{
           });
         }
 
-        const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string }>> = [];
+        const inline_keyboard: Array<Array<{ text: string; callback_data?: string; url?: string; style?: string }>> = [];
         const cbPrefix = isUpsell ? "upsell_pay" : "downsell_pay";
+        const rawBtnColor = String((seq as any)?.buttonColor ?? "green");
+        const seqBtnStyle =
+          rawBtnColor === "green"
+            ? "success"
+            : rawBtnColor === "red"
+              ? "danger"
+              : rawBtnColor === "blue" || rawBtnColor === "gold" || rawBtnColor === "purple"
+                ? "primary"
+                : undefined;
 
         const preparedOfferPlans = offerPlans
           .map((plan) => {
@@ -767,6 +776,7 @@ export async function processScheduledDownsells(): Promise<{
             {
               text: entry.btnLabel,
               callback_data: entry.cbData,
+              ...(seqBtnStyle ? { style: seqBtnStyle } : {}),
             },
           ]);
         }

@@ -3387,6 +3387,18 @@ export function AdvancedFlowEditorPage() {
                                   className="h-8 text-xs bg-black/50 border-white/10 text-white"
                                 />
                               </div>
+
+                              <ButtonColorSelect
+                                label="Cor dos Botões deste Downsell"
+                                value={(seq as any).buttonColor ?? "green"}
+                                onChange={(color) =>
+                                  updateDownsellList(
+                                    activeList.map((s) =>
+                                      s.id === seq.id ? ({ ...s, buttonColor: color } as any) : s,
+                                    ),
+                                  )
+                                }
+                              />
                             </div>
                           )}
                         </div>
