@@ -173,18 +173,89 @@ async function loadSubscriptionsForUser(userId: string): Promise<StoredPushSubsc
   return list;
 }
 
+export type UserNotifPrefs = {
+  notif_mode: "full" | "compact";
+  notif_emoji: string;
+  notif_generated: boolean;
+};
+
+const notifPrefsCache = new Map<string, { prefs: UserNotifPrefs; expiresAt: number }>();
+
+export async function saveNotifPrefsForUser(userId: string, prefs: UserNotifPrefs): Promise<void> {
+  notifPrefsCache.set(userId, { prefs, expiresAt: Date.now() + 5 * 60_000 });
+  try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    await supabaseAdmin.from("activity_logs").insert({
+      user_id: userId,
+      entity: "notif_prefs",
+      action: "config",
+      metadata: prefs as never,
+    });
+  } catch (err) {
+    console.warn("[saveNotifPrefsForUser-err]", err);
+  }
+}
+
+export async function loadNotifPrefsForUser(userId: string): Promise<UserNotifPrefs> {
+  const cached = notifPrefsCache.get(userId);
+  if (cached && cached.expiresAt > Date.now()) return cached.prefs;
+
+  const fallback: UserNotifPrefs = { notif_mode: "compact", notif_emoji: "", notif_generated: false };
+  try {
+    const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
+    const { data: prefRow } = await supabaseAdmin
+      .from("activity_logs")
+      .select("metadata")
+      .eq("user_id", userId)
+      .eq("entity", "notif_prefs")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const meta = (prefRow?.metadata ?? null) as Record<string, unknown> | null;
+    if (meta) {
+      const prefs: UserNotifPrefs = {
+        notif_mode: meta.notif_mode === "full" ? "full" : "compact",
+        notif_emoji: typeof meta.notif_emoji === "string" ? meta.notif_emoji.trim() : "",
+        notif_generated: meta.notif_generated === true,
+      };
+      notifPrefsCache.set(userId, { prefs, expiresAt: Date.now() + 60_000 });
+      return prefs;
+    }
+  } catch {}
+  return fallback;
+}
+
 export async function sendWebPushToUser(
   userId: string,
   payload: { title: string; body: string; tag?: string | undefined; url?: string | undefined },
 ): Promise<void> {
   if (!userId) return;
   try {
-    const subs = await loadSubscriptionsForUser(userId);
+    const [subs, prefs] = await Promise.all([
+      loadSubscriptionsForUser(userId),
+      loadNotifPrefsForUser(userId),
+    ]);
     if (subs.length === 0) return;
 
+    const isGenerated = /gerad[oa]/i.test(payload.title) || Boolean(payload.tag?.includes("generated"));
+    if (isGenerated && !prefs.notif_generated) {
+      return;
+    }
+
+    let finalTitle = payload.title;
+    let finalBody = payload.body;
+    const isApproved = /aprovad[oa]/i.test(payload.title) || Boolean(payload.tag?.includes("approved"));
+    if (isApproved && prefs.notif_mode === "compact") {
+      const emojiPrefix = prefs.notif_emoji ? `${prefs.notif_emoji} ` : "";
+      const amountMatch =
+        `${payload.body} ${payload.title}`.match(/(?:R\$\s*|€\s*|£\s*|\$\s*)\d[\d.,]*/i);
+      finalTitle = `${emojiPrefix}Venda aprovada`;
+      finalBody = amountMatch ? `${amountMatch[0].trim()} Recebido` : payload.body;
+    }
+
     const jsonBody = JSON.stringify({
-      title: payload.title,
-      body: payload.body,
+      title: finalTitle,
+      body: finalBody,
       icon: "/cashbot-icon-192.png",
       badge: "/cashbot-badge-72.png",
       tag: payload.tag || `cashbot-${Date.now()}`,

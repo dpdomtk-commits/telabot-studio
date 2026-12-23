@@ -46,7 +46,20 @@ export const Route = createFileRoute("/api/push-subscribe")({
             simpleConfig?: unknown;
             subscription?: unknown;
             test?: boolean;
+            notif_mode?: "full" | "compact";
+            notif_emoji?: string;
+            notif_generated?: boolean;
           };
+
+          if (body.action === "save_notif_prefs") {
+            const { saveNotifPrefsForUser } = await import("@/lib/webpush.server");
+            await saveNotifPrefsForUser(authUserId, {
+              notif_mode: body.notif_mode === "full" ? "full" : "compact",
+              notif_emoji: typeof body.notif_emoji === "string" ? body.notif_emoji : "",
+              notif_generated: body.notif_generated === true,
+            });
+            return Response.json({ ok: true });
+          }
 
           if (body.action === "invalidate_bot_cache") {
             if (!body.botId) {
