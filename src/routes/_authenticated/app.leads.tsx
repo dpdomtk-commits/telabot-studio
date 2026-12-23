@@ -152,12 +152,12 @@ function LeadsPage() {
       if (!uid) return { leads: [] as Lead[], payments: [], conversations: [] };
       let q = supabase
         .from("leads")
-        .select("id,bot_id,name,telegram_id,telegram_username,status,created_at,bots(name,telegram_username)")
+        .select("id,bot_id,name,telegram_id,telegram_username,status,tags,created_at,bots(name,telegram_username)")
         .eq("user_id", uid)
         .order("created_at", { ascending: false })
         .limit(300);
       if (botId !== "all") q = q.eq("bot_id", botId);
-      if (status !== "all") q = q.eq("status", status as "new" | "engaged" | "converted");
+      if (status !== "all" && status !== "blocked") q = q.eq("status", status as "new" | "engaged" | "converted");
       if (from) q = q.gte("created_at", new Date(`${from}T00:00:00`).toISOString());
       if (to) q = q.lte("created_at", new Date(`${to}T23:59:59`).toISOString());
       const [leadsRes, paymentsRes, convsRes] = await Promise.all([
@@ -218,6 +218,10 @@ function LeadsPage() {
     const q = searchQuery.trim().toLowerCase();
 
     return (leadsData?.leads ?? []).filter((lead) => {
+      if (status === "blocked") {
+        const tags = Array.isArray((lead as any).tags) ? ((lead as any).tags as string[]) : [];
+        if (!tags.includes("bloqueou_bot")) return false;
+      }
       const createdMs = new Date(lead.created_at).getTime();
       if (periodFilter === "today" && createdMs < startToday) return false;
       if (periodFilter === "yesterday" && (createdMs < startYesterday || createdMs >= startToday)) return false;
@@ -320,6 +324,11 @@ function LeadsPage() {
                     >
                       {statusLabels[lead.status] ?? lead.status}
                     </Badge>
+                    {Array.isArray((lead as any).tags) && ((lead as any).tags as string[]).includes("bloqueou_bot") ? (
+                      <Badge className="bg-red-500/20 text-red-300 border border-red-500/40 text-[10px]">
+                        🚫 Bloqueou o bot
+                      </Badge>
+                    ) : null}
                   </TableCell>
                   <TableCell className="text-muted-foreground text-xs">{formatDate(lead.created_at)}</TableCell>
                   <TableCell className="text-right">

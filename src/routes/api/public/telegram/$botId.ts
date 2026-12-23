@@ -76,6 +76,12 @@ type TelegramUpdate = {
     };
     from?: { id?: number; username?: string; first_name?: string };
   };
+  my_chat_member?: {
+    chat?: { id?: number; type?: string };
+    from?: { id?: number; username?: string; first_name?: string };
+    new_chat_member?: { status?: string };
+    old_chat_member?: { status?: string };
+  };
 };
 
 async function refreshBotCache(
@@ -447,6 +453,31 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
 
           if (update.update_id && isDuplicateUpdate(update.update_id)) {
             return Response.json({ ok: true, duplicate: true });
+          }
+
+          // Detecta em tempo real quando o lead bloqueia ou desbloqueia o bot no Telegram
+          if (update.my_chat_member?.from?.id) {
+            const tgId = String(update.my_chat_member.from.id);
+            const newStatus = update.my_chat_member.new_chat_member?.status || "";
+            if (newStatus === "kicked" || newStatus === "left" || newStatus === "member") {
+              try {
+                const { data: leadRow } = await supabaseAdmin
+                  .from("leads")
+                  .select("id,tags")
+                  .eq("bot_id", bot.id)
+                  .eq("telegram_id", tgId)
+                  .maybeSingle();
+                if (leadRow?.id) {
+                  const currentTags = Array.isArray((leadRow as any).tags) ? ((leadRow as any).tags as string[]) : [];
+                  const isBlocked = newStatus === "kicked" || newStatus === "left";
+                  const nextTags = isBlocked
+                    ? Array.from(new Set([...currentTags, "bloqueou_bot"]))
+                    : currentTags.filter((t) => t !== "bloqueou_bot");
+                  await supabaseAdmin.from("leads").update({ tags: nextTags } as never).eq("id", leadRow.id);
+                }
+              } catch {}
+            }
+            return Response.json({ ok: true });
           }
 
           const cb = update.callback_query;
