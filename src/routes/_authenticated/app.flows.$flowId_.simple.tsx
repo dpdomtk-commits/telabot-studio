@@ -140,6 +140,14 @@ export function AdvancedFlowEditorPage() {
   const [paymentsSubTab, setPaymentsSubTab] = useState<"generated" | "approved">("generated");
   const [collapsedSeqIds, setCollapsedSeqIds] = useState<Record<string, boolean>>({});
   const [customPlansMode, setCustomPlansMode] = useState<Record<string, boolean>>({});
+  const simplePixMode = isSimplePixFlow(config);
+
+  useEffect(() => {
+    if (simplePixMode) {
+      if (bilingualTab !== "pt") setBilingualTab("pt");
+      if (previewCurrency !== "BRL") setPreviewCurrency("BRL");
+    }
+  }, [simplePixMode, bilingualTab, previewCurrency]);
 
   // Carrega dados do fluxo e lista de bots do usuário
   const { data: flowData, isLoading } = useQuery({
@@ -787,26 +795,28 @@ export function AdvancedFlowEditorPage() {
                 </div>
 
                 {/* Live Preview no estilo Telegram */}
-                <div className="pt-2 border-t border-white/5">
-                  <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-2">
-                    Prévia do /start no Telegram (Copy Única + Botões de Idioma):
-                  </p>
-                  <div className="max-w-md rounded-2xl bg-[#0e1621] border border-white/10 p-4 space-y-3 shadow-lg">
-                    <p className="text-xs text-white whitespace-pre-wrap leading-relaxed">
-                      {config.welcome.startMessage ||
-                        config.gate?.welcomeMessagePt ||
-                        "Olá! Seja muito bem-vindo(a)! 👋\n\nAntes de continuar, escolha o seu idioma / Please choose your language:"}
+                {!simplePixMode && (
+                  <div className="pt-2 border-t border-white/5">
+                    <p className="text-[11px] font-semibold text-zinc-400 uppercase tracking-wider mb-2">
+                      Prévia do /start no Telegram (Copy Única + Botões de Idioma):
                     </p>
-                    <div className="grid grid-cols-2 gap-2">
-                      <div className="py-2 rounded-xl bg-[#2481cc] text-white text-center font-bold text-xs shadow cursor-pointer">
-                        🇧🇷 Português
-                      </div>
-                      <div className="py-2 rounded-xl bg-[#2481cc] text-white text-center font-bold text-xs shadow cursor-pointer">
-                        🇺🇸 English
+                    <div className="max-w-md rounded-2xl bg-[#0e1621] border border-white/10 p-4 space-y-3 shadow-lg">
+                      <p className="text-xs text-white whitespace-pre-wrap leading-relaxed">
+                        {config.welcome.startMessage ||
+                          config.gate?.welcomeMessagePt ||
+                          "Olá! Seja muito bem-vindo(a)! 👋\n\nAntes de continuar, escolha o seu idioma / Please choose your language:"}
+                      </p>
+                      <div className="grid grid-cols-2 gap-2">
+                        <div className="py-2 rounded-xl bg-[#2481cc] text-white text-center font-bold text-xs shadow cursor-pointer">
+                          🇧🇷 Português
+                        </div>
+                        <div className="py-2 rounded-xl bg-[#2481cc] text-white text-center font-bold text-xs shadow cursor-pointer">
+                          🇺🇸 English
+                        </div>
                       </div>
                     </div>
                   </div>
-                </div>
+                )}
               </div>
             </div>
           )}
@@ -816,10 +826,13 @@ export function AdvancedFlowEditorPage() {
             <div className="space-y-6 rounded-2xl border border-border/80 bg-surface/40 p-6 backdrop-blur">
               <div className="border-b border-border/60 pb-4">
                 <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
-                  <MessageSquare className="size-5 text-primary" /> Copy Principal do Bot (Inputs Bilíngues)
+                  <MessageSquare className="size-5 text-primary" />{" "}
+                  {simplePixMode ? "Copy Principal do Bot (Português)" : "Copy Principal do Bot (Inputs Bilíngues)"}
                 </h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
-                  Mensagem exibida imediatamente após o lead selecionar o idioma (a mensagem de boas-vindas anterior é apagada).
+                  {simplePixMode
+                    ? "Mensagem exibida diretamente no /start junto com os botões dos planos PIX."
+                    : "Mensagem exibida imediatamente após o lead selecionar o idioma (a mensagem de boas-vindas anterior é apagada)."}
                 </p>
               </div>
 
@@ -828,37 +841,41 @@ export function AdvancedFlowEditorPage() {
                 <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 border-b border-white/5 pb-3">
                   <div>
                     <h3 className="font-bold text-white text-sm">
-                      Copy Principal por Idioma
+                      {simplePixMode ? "Copy Principal (PT-BR)" : "Copy Principal por Idioma"}
                     </h3>
                     <p className="text-xs text-zinc-400">
-                      Configure a copy para cada bifurcação do fluxo.
+                      {simplePixMode
+                        ? "Configure a copy principal em Português."
+                        : "Configure a copy para cada bifurcação do fluxo."}
                     </p>
                   </div>
 
-                  <div className="flex bg-black/60 p-1 rounded-xl border border-white/10">
-                    <button
-                      type="button"
-                      onClick={() => setBilingualTab("pt")}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-                        bilingualTab === "pt"
-                          ? "bg-[#1049B8] text-white shadow-md shadow-[#1049B8]/40"
-                          : "text-zinc-400 hover:text-white"
-                      }`}
-                    >
-                      🇧🇷 Português (PT-BR)
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => setBilingualTab("en")}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
-                        bilingualTab === "en"
-                          ? "bg-[#1049B8] text-white shadow-md shadow-[#1049B8]/40"
-                          : "text-zinc-400 hover:text-white"
-                      }`}
-                    >
-                      🇺🇸 English (EN-US)
-                    </button>
-                  </div>
+                  {!simplePixMode && (
+                    <div className="flex bg-black/60 p-1 rounded-xl border border-white/10">
+                      <button
+                        type="button"
+                        onClick={() => setBilingualTab("pt")}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                          bilingualTab === "pt"
+                            ? "bg-[#1049B8] text-white shadow-md shadow-[#1049B8]/40"
+                            : "text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        🇧🇷 Português (PT-BR)
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setBilingualTab("en")}
+                        className={`px-3 py-1.5 rounded-lg text-xs font-bold transition flex items-center gap-1.5 ${
+                          bilingualTab === "en"
+                            ? "bg-[#1049B8] text-white shadow-md shadow-[#1049B8]/40"
+                            : "text-zinc-400 hover:text-white"
+                        }`}
+                      >
+                        🇺🇸 English (EN-US)
+                      </button>
+                    </div>
+                  )}
                 </div>
 
                 {bilingualTab === "pt" ? (
@@ -1460,7 +1477,8 @@ export function AdvancedFlowEditorPage() {
                         </div>
 
                         {/* Moedas Internacionais & Pagamento CashX */}
-                        <div className="rounded-xl border border-white/10 bg-black/40 p-4 space-y-3">
+                        {!simplePixMode && (
+                          <div className="rounded-xl border border-white/10 bg-black/40 p-4 space-y-3">
                           <div className="flex items-center justify-between">
                             <span className="text-xs font-bold text-white flex items-center gap-1.5">
                               <Globe className="size-3.5 text-cyan-400" /> Preços Internacionais & Cartão (CashX)
@@ -1603,6 +1621,7 @@ export function AdvancedFlowEditorPage() {
                             </div>
                           </div>
                         </div>
+                        )}
                       </div>
                     );
                   })}
@@ -1692,23 +1711,25 @@ export function AdvancedFlowEditorPage() {
                     </p>
 
                     {/* SELETOR DE MOEDA NO PREVIEW */}
-                    <div className="flex items-center gap-1 p-1 bg-black/60 rounded-xl border border-white/10">
-                      {(["BRL", "USD", "EUR", "GBP"] as const).map((curr) => (
-                        <button
-                          key={curr}
-                          type="button"
-                          onClick={() => setPreviewCurrency(curr)}
-                          className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 ${
-                            previewCurrency === curr
-                              ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm"
-                              : "text-zinc-400 hover:text-white"
-                          }`}
-                        >
-                          <span>{curr === "BRL" ? "🇧🇷" : curr === "USD" ? "🇺🇸" : curr === "EUR" ? "🇪🇺" : "🇬🇧"}</span>
-                          <span>{curr}</span>
-                        </button>
-                      ))}
-                    </div>
+                    {!simplePixMode && (
+                      <div className="flex items-center gap-1 p-1 bg-black/60 rounded-xl border border-white/10">
+                        {(["BRL", "USD", "EUR", "GBP"] as const).map((curr) => (
+                          <button
+                            key={curr}
+                            type="button"
+                            onClick={() => setPreviewCurrency(curr)}
+                            className={`flex-1 py-1.5 rounded-lg text-[11px] font-bold transition flex items-center justify-center gap-1 ${
+                              previewCurrency === curr
+                                ? "bg-cyan-500/20 text-cyan-300 border border-cyan-500/40 shadow-sm"
+                                : "text-zinc-400 hover:text-white"
+                            }`}
+                          >
+                            <span>{curr === "BRL" ? "🇧🇷" : curr === "USD" ? "🇺🇸" : curr === "EUR" ? "🇪🇺" : "🇬🇧"}</span>
+                            <span>{curr}</span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                     {/* MOCKUP EXATO DO TELEGRAM COM BOTÕES COLORIDOS */}
                     <div className="rounded-xl border border-white/10 bg-[#161a23]/90 p-3.5 space-y-2.5 shadow-inner">
@@ -1872,26 +1893,28 @@ export function AdvancedFlowEditorPage() {
                 <div className="space-y-3 pt-1">
                   <div className="flex items-center justify-between gap-2">
                     <Label className="text-xs font-bold text-white">Entrega do Upsell</Label>
-                    <div className="inline-flex rounded-lg border border-white/10 bg-black/50 p-0.5 text-[10px] font-bold">
-                      <button
-                        type="button"
-                        onClick={() => setBilingualTab("pt")}
-                        className={`rounded-md px-2 py-0.5 transition ${
-                          bilingualTab === "pt" ? "bg-blue-600 text-white" : "text-zinc-400 hover:text-white"
-                        }`}
-                      >
-                        🇧🇷 PT
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => setBilingualTab("en")}
-                        className={`rounded-md px-2 py-0.5 transition ${
-                          bilingualTab === "en" ? "bg-cyan-600 text-white" : "text-zinc-400 hover:text-white"
-                        }`}
-                      >
-                        🇺🇸 EN
-                      </button>
-                    </div>
+                    {!simplePixMode && (
+                      <div className="inline-flex rounded-lg border border-white/10 bg-black/50 p-0.5 text-[10px] font-bold">
+                        <button
+                          type="button"
+                          onClick={() => setBilingualTab("pt")}
+                          className={`rounded-md px-2 py-0.5 transition ${
+                            bilingualTab === "pt" ? "bg-blue-600 text-white" : "text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          🇧🇷 PT
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setBilingualTab("en")}
+                          className={`rounded-md px-2 py-0.5 transition ${
+                            bilingualTab === "en" ? "bg-cyan-600 text-white" : "text-zinc-400 hover:text-white"
+                          }`}
+                        >
+                          🇺🇸 EN
+                        </button>
+                      </div>
+                    )}
                   </div>
                   {bilingualTab === "pt" ? (
                     <>
@@ -2247,33 +2270,35 @@ export function AdvancedFlowEditorPage() {
                                   </>
                                 )}
                               </Label>
-                              <div className="inline-flex rounded-lg border border-white/10 bg-black/60 p-0.5 text-[11px] font-bold">
-                                <button
-                                  type="button"
-                                  onClick={() => setBilingualTab("pt")}
-                                  className={`rounded-md px-2.5 py-1 transition ${
-                                    bilingualTab === "pt"
-                                      ? "bg-blue-600 text-white"
-                                      : "text-zinc-400 hover:text-white"
-                                  }`}
-                                >
-                                  🇧🇷 Português
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => setBilingualTab("en")}
-                                  className={`rounded-md px-2.5 py-1 transition flex items-center gap-1 ${
-                                    bilingualTab === "en"
-                                      ? "bg-cyan-600 text-white"
-                                      : "text-zinc-400 hover:text-white"
-                                  }`}
-                                >
-                                  🇺🇸 English
-                                  {seq.messageEn?.trim() ? (
-                                    <span className="size-1.5 rounded-full bg-emerald-400" />
-                                  ) : null}
-                                </button>
-                              </div>
+                              {!simplePixMode && (
+                                <div className="inline-flex rounded-lg border border-white/10 bg-black/60 p-0.5 text-[11px] font-bold">
+                                  <button
+                                    type="button"
+                                    onClick={() => setBilingualTab("pt")}
+                                    className={`rounded-md px-2.5 py-1 transition ${
+                                      bilingualTab === "pt"
+                                        ? "bg-blue-600 text-white"
+                                        : "text-zinc-400 hover:text-white"
+                                    }`}
+                                  >
+                                    🇧🇷 Português
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => setBilingualTab("en")}
+                                    className={`rounded-md px-2.5 py-1 transition flex items-center gap-1 ${
+                                      bilingualTab === "en"
+                                        ? "bg-cyan-600 text-white"
+                                        : "text-zinc-400 hover:text-white"
+                                    }`}
+                                  >
+                                    🇺🇸 English
+                                    {seq.messageEn?.trim() ? (
+                                      <span className="size-1.5 rounded-full bg-emerald-400" />
+                                    ) : null}
+                                  </button>
+                                </div>
+                              )}
                             </div>
 
                             {bilingualTab === "pt" ? (
@@ -3272,7 +3297,8 @@ export function AdvancedFlowEditorPage() {
                   </div>
 
                   {/* Preços Internacionais do Order Bump (USD • EUR • GBP) */}
-                  <div className="rounded-xl border border-white/10 bg-black/40 p-4 space-y-3">
+                  {!simplePixMode && (
+                    <div className="rounded-xl border border-white/10 bg-black/40 p-4 space-y-3">
                     <div className="flex items-center justify-between">
                       <span className="text-xs font-bold text-white flex items-center gap-1.5">
                         <Globe className="size-3.5 text-cyan-400" /> Preço do Order Bump por Moeda
@@ -3386,6 +3412,7 @@ export function AdvancedFlowEditorPage() {
                       </div>
                     </div>
                   </div>
+                  )}
 
                   {/* Mídia / Imagem do Order Bump */}
                   <div className="rounded-xl border border-white/10 bg-black/30 p-4 space-y-2.5">
@@ -3427,35 +3454,37 @@ export function AdvancedFlowEditorPage() {
                           O bot lembra o idioma escolhido pelo lead no /start e envia a versão correspondente.
                         </p>
                       </div>
-                      <div className="inline-flex rounded-lg border border-white/10 bg-black/60 p-0.5 text-[11px] font-bold">
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBilingualTab("pt");
-                            setPreviewCurrency("BRL");
-                          }}
-                          className={`rounded-md px-2.5 py-1 transition ${
-                            bilingualTab === "pt" ? "bg-blue-600 text-white" : "text-zinc-400 hover:text-white"
-                          }`}
-                        >
-                          🇧🇷 Português
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setBilingualTab("en");
-                            if (previewCurrency === "BRL") setPreviewCurrency("USD");
-                          }}
-                          className={`rounded-md px-2.5 py-1 transition flex items-center gap-1 ${
-                            bilingualTab === "en" ? "bg-cyan-600 text-white" : "text-zinc-400 hover:text-white"
-                          }`}
-                        >
-                          🇺🇸 English
-                          {config.orderBump.ctaMessageEn?.trim() || config.orderBump.descriptionEn?.trim() ? (
-                            <span className="size-1.5 rounded-full bg-emerald-400" />
-                          ) : null}
-                        </button>
-                      </div>
+                      {!simplePixMode && (
+                        <div className="inline-flex rounded-lg border border-white/10 bg-black/60 p-0.5 text-[11px] font-bold">
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBilingualTab("pt");
+                              setPreviewCurrency("BRL");
+                            }}
+                            className={`rounded-md px-2.5 py-1 transition ${
+                              bilingualTab === "pt" ? "bg-blue-600 text-white" : "text-zinc-400 hover:text-white"
+                            }`}
+                          >
+                            🇧🇷 Português
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setBilingualTab("en");
+                              if (previewCurrency === "BRL") setPreviewCurrency("USD");
+                            }}
+                            className={`rounded-md px-2.5 py-1 transition flex items-center gap-1 ${
+                              bilingualTab === "en" ? "bg-cyan-600 text-white" : "text-zinc-400 hover:text-white"
+                            }`}
+                          >
+                            🇺🇸 English
+                            {config.orderBump.ctaMessageEn?.trim() || config.orderBump.descriptionEn?.trim() ? (
+                              <span className="size-1.5 rounded-full bg-emerald-400" />
+                            ) : null}
+                          </button>
+                        </div>
+                      )}
                     </div>
 
                     {bilingualTab === "pt" ? (
@@ -3698,25 +3727,27 @@ export function AdvancedFlowEditorPage() {
                     </div>
 
                     {/* Seletor de moeda da prévia do Order Bump */}
-                    <div className="flex items-center justify-between gap-1 rounded-full border border-white/10 bg-black/40 p-1">
-                      {(["BRL", "USD", "EUR", "GBP"] as const).map((curr) => (
-                        <button
-                          key={curr}
-                          type="button"
-                          onClick={() => {
-                            setPreviewCurrency(curr);
-                            setBilingualTab(curr === "BRL" ? "pt" : "en");
-                          }}
-                          className={`flex-1 rounded-full py-1 text-[11px] font-bold transition ${
-                            previewCurrency === curr
-                              ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/50"
-                              : "text-zinc-400 hover:text-white"
-                          }`}
-                        >
-                          {curr}
-                        </button>
-                      ))}
-                    </div>
+                    {!simplePixMode && (
+                      <div className="flex items-center justify-between gap-1 rounded-full border border-white/10 bg-black/40 p-1">
+                        {(["BRL", "USD", "EUR", "GBP"] as const).map((curr) => (
+                          <button
+                            key={curr}
+                            type="button"
+                            onClick={() => {
+                              setPreviewCurrency(curr);
+                              setBilingualTab(curr === "BRL" ? "pt" : "en");
+                            }}
+                            className={`flex-1 rounded-full py-1 text-[11px] font-bold transition ${
+                              previewCurrency === curr
+                                ? "bg-cyan-500/20 text-cyan-200 border border-cyan-400/50"
+                                : "text-zinc-400 hover:text-white"
+                            }`}
+                          >
+                            {curr}
+                          </button>
+                        ))}
+                      </div>
+                    )}
 
                     {(() => {
                       const isEnPreview = previewCurrency !== "BRL";
