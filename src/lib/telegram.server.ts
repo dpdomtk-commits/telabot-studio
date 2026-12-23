@@ -473,6 +473,47 @@ async function sendTelegramMedia(
     }
   }
 
+  if (!result.ok && cachedFileId.startsWith("http")) {
+    try {
+      const mediaResp = await fetch(cachedFileId, { signal: AbortSignal.timeout(12_000) });
+      if (mediaResp.ok) {
+        const mime =
+          mediaResp.headers.get("content-type")?.split(";")[0]?.trim() ||
+          (kind === "video" ? "video/mp4" : "image/jpeg");
+        const buf = await mediaResp.arrayBuffer();
+        const ext =
+          kind === "video"
+            ? mime.includes("webm")
+              ? "webm"
+              : "mp4"
+            : mime.includes("png")
+              ? "png"
+              : mime.includes("webp")
+                ? "webp"
+                : "jpg";
+        const form = new FormData();
+        form.append("chat_id", String(chatId));
+        if (caption) {
+          form.append("caption", caption);
+          form.append("parse_mode", "HTML");
+        }
+        if (replyMarkup) form.append("reply_markup", JSON.stringify(replyMarkup));
+        form.append(field, new Blob([buf], { type: mime }), `${field}.${ext}`);
+        const upRes = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+          method: "POST",
+          body: form,
+          signal: AbortSignal.timeout(15_000),
+        });
+        const upJson = (await upRes.json()) as TelegramSendResult;
+        if (upJson?.ok) {
+          result = upJson;
+        }
+      }
+    } catch (e) {
+      console.warn("[sendTelegramMedia-multipart-fallback-err]", e);
+    }
+  }
+
   const fileId = result.ok ? extractTelegramMediaFileId(result.result, kind) : undefined;
   if (fileId) setCachedTelegramFileId(token, urlOrFileId, fileId);
   return result;
