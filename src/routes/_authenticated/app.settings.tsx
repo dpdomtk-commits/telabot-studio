@@ -13,6 +13,7 @@ import { Avatar, AvatarFallback, AvatarImage } from "@/components/ui/avatar";
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
+import { Switch } from "@/components/ui/switch";
 import { useServerFn } from "@tanstack/react-start";
 import { testMediaCache } from "@/lib/media.functions";
 
@@ -38,8 +39,9 @@ function SettingsPage() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingEmail, setSavingEmail] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
-  const [notifMode, setNotifMode] = useState<"full" | "compact">("full");
-  const [notifEmoji, setNotifEmoji] = useState<string>("💸");
+  const [notifMode, setNotifMode] = useState<"full" | "compact">("compact");
+  const [notifEmoji, setNotifEmoji] = useState<string>("");
+  const [notifGenerated, setNotifGenerated] = useState<boolean>(false);
   const [savingNotif, setSavingNotif] = useState(false);
 
   const { data: profile } = useQuery({
@@ -57,8 +59,9 @@ function SettingsPage() {
       return {
         ...data,
         authEmail: userData.user.email ?? "",
-        notifMode: meta.notif_mode === "compact" ? ("compact" as const) : ("full" as const),
-        notifEmoji: typeof meta.notif_emoji === "string" && meta.notif_emoji ? meta.notif_emoji : "💸",
+        notifMode: meta.notif_mode === "full" ? ("full" as const) : ("compact" as const),
+        notifEmoji: typeof meta.notif_emoji === "string" ? meta.notif_emoji : "",
+        notifGenerated: meta.notif_generated === true,
       };
     },
   });
@@ -70,6 +73,7 @@ function SettingsPage() {
     setEmail(profile.authEmail);
     setNotifMode(profile.notifMode);
     setNotifEmoji(profile.notifEmoji);
+    setNotifGenerated(profile.notifGenerated);
   }, [profile]);
 
   async function saveNotifSettings(e: React.FormEvent): Promise<void> {
@@ -77,7 +81,7 @@ function SettingsPage() {
     setSavingNotif(true);
     const [{ error }, { data: userData }] = await Promise.all([
       supabase.auth.updateUser({
-        data: { notif_mode: notifMode, notif_emoji: notifEmoji },
+        data: { notif_mode: notifMode, notif_emoji: notifEmoji, notif_generated: notifGenerated },
       }),
       supabase.auth.getUser(),
     ]);
@@ -88,7 +92,7 @@ function SettingsPage() {
           user_id: userData.user.id,
           entity: "notif_prefs",
           action: "config",
-          metadata: { notif_mode: notifMode, notif_emoji: notifEmoji } as never,
+          metadata: { notif_mode: notifMode, notif_emoji: notifEmoji, notif_generated: notifGenerated } as never,
         })
         .catch(() => undefined);
     }
@@ -217,9 +221,30 @@ function SettingsPage() {
           </button>
         </div>
 
+        <div className="flex items-center justify-between rounded-xl border border-border/70 bg-background/40 p-3.5">
+          <div>
+            <p className="text-xs font-bold">Notificar PIX Gerados (Pendentes)</p>
+            <p className="text-[11px] text-muted-foreground">
+              Desative para receber no celular apenas vendas aprovadas (sem alertas de PIX gerado).
+            </p>
+          </div>
+          <Switch checked={notifGenerated} onCheckedChange={setNotifGenerated} />
+        </div>
+
         <div className="space-y-1.5">
           <Label className="text-xs">Emoji da Notificação</Label>
           <div className="flex flex-wrap items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setNotifEmoji("")}
+              className={`h-8 px-2.5 rounded-lg border text-xs font-semibold flex items-center justify-center transition ${
+                notifEmoji === ""
+                  ? "border-primary bg-primary/20"
+                  : "border-border bg-background/40 hover:bg-background/70"
+              }`}
+            >
+              Sem
+            </button>
             {["💸", "💰", "🤑", "🔥", "💎", "🚀", "✅", "⚡"].map((em) => (
               <button
                 key={em}
@@ -241,13 +266,13 @@ function SettingsPage() {
           <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Prévia da notificação</p>
           <p className="font-bold">
             {notifMode === "compact"
-              ? `${notifEmoji} Venda Aprovada!`
-              : `${notifEmoji} Venda Aprovada (PIX) de João!`}
+              ? `${notifEmoji ? `${notifEmoji} ` : ""}Venda aprovada`
+              : `${notifEmoji ? `${notifEmoji} ` : ""}Venda Aprovada (PIX) de João`}
           </p>
           <p className="text-muted-foreground">
             {notifMode === "compact"
-              ? `${notifEmoji} R$ 29,90`
-              : "R$ 26,94 líquidos na sua carteira (bruto R$ 29,90, já com desconto de 9,9%) · VITALÍCIO"}
+              ? "R$ 29,90 Recebido"
+              : "João - Pagou R$ 29,90"}
           </p>
         </div>
 

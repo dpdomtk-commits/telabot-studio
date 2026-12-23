@@ -500,8 +500,8 @@ export async function approvePayment(paymentId: string, ip?: string | null) {
       ? `Venda Aprovada (${origCurrency}) por ${leadName} · ${origFormatted} → Líquido R$ ${netBrlFormatted} (já com -9,9%) — ${productLabel}`
       : `PIX Aprovado por ${leadName} · Líquido R$ ${netBrlFormatted} (bruto R$ ${grossBrlFormatted} · -9,9%) — ${productLabel}`;
 
-  let notifMode: "full" | "compact" = "full";
-  let notifEmoji = "💸";
+  let notifMode: "full" | "compact" = "compact";
+  let notifEmoji = "";
   try {
     const { data: prefRow } = await supabaseAdmin
       .from("activity_logs")
@@ -513,28 +513,30 @@ export async function approvePayment(paymentId: string, ip?: string | null) {
       .maybeSingle();
     const prefMeta = (prefRow?.metadata ?? null) as Record<string, unknown> | null;
     if (prefMeta) {
-      if (prefMeta.notif_mode === "compact") notifMode = "compact";
-      if (typeof prefMeta.notif_emoji === "string" && prefMeta.notif_emoji.trim()) {
+      if (prefMeta.notif_mode === "full") notifMode = "full";
+      else notifMode = "compact";
+      if (typeof prefMeta.notif_emoji === "string") {
         notifEmoji = prefMeta.notif_emoji.trim();
       }
     } else {
       const { data: userRes } = await supabaseAdmin.auth.admin.getUserById(payment.user_id);
       const meta = (userRes?.user?.user_metadata ?? {}) as Record<string, unknown>;
-      if (meta.notif_mode === "compact") notifMode = "compact";
-      if (typeof meta.notif_emoji === "string" && meta.notif_emoji.trim()) {
+      if (meta.notif_mode === "full") notifMode = "full";
+      if (typeof meta.notif_emoji === "string") {
         notifEmoji = meta.notif_emoji.trim();
       }
     }
   } catch {}
 
+  const emojiPrefix = notifEmoji ? `${notifEmoji} ` : "";
   const notifTitle =
     notifMode === "compact"
-      ? `${notifEmoji} Venda Aprovada`
-      : `${notifEmoji} Venda Aprovada`;
+      ? `${emojiPrefix}Venda aprovada`
+      : `${emojiPrefix}Venda aprovada`;
 
   const notifBody =
     notifMode === "compact"
-      ? `${notifEmoji} ${origCurrency !== "BRL" ? origFormatted : `R$ ${grossBrlFormatted}`}`
+      ? `${origCurrency !== "BRL" ? origFormatted : `R$ ${grossBrlFormatted}`} Recebido`
       : `${leadName} - Pagou ${origCurrency !== "BRL" ? origFormatted : `R$ ${grossBrlFormatted}`}`;
 
   await logActivity(payment.user_id, "pagamento", logMessage, payment.id, {

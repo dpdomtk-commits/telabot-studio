@@ -862,6 +862,24 @@ export async function notify(
     ? `cashbot-${pushKind}-${validEntityId}`
     : `cashbot-${pushKind}-${entity || "event"}`;
 
+  let allowPush = true;
+  if (pushKind === "generated" || /gerad[oa]/i.test(title)) {
+    try {
+      const { data: prefRow } = await supabaseAdmin
+        .from("activity_logs")
+        .select("metadata")
+        .eq("user_id", userId)
+        .eq("entity", "notif_prefs")
+        .order("created_at", { ascending: false })
+        .limit(1)
+        .maybeSingle();
+      const prefMeta = (prefRow?.metadata ?? null) as Record<string, unknown> | null;
+      if (prefMeta && prefMeta.notif_generated === false) {
+        allowPush = false;
+      }
+    } catch {}
+  }
+
   await Promise.allSettled([
     supabaseAdmin.from("notifications").insert({
       user_id: userId,
@@ -871,14 +889,18 @@ export async function notify(
       entity: entity ?? null,
       entity_id: validEntityId,
     }),
-    import("@/lib/webpush.server").then(({ sendWebPushToUser }) =>
-      sendWebPushToUser(userId, {
-        title,
-        body: body ?? title,
-        tag: deterministicTag,
-        url: entity === "payment" ? "/app/payments" : "/app",
-      }),
-    ),
+    ...(allowPush
+      ? [
+          import("@/lib/webpush.server").then(({ sendWebPushToUser }) =>
+            sendWebPushToUser(userId, {
+              title,
+              body: body ?? title,
+              tag: deterministicTag,
+              url: entity === "payment" ? "/app/payments" : "/app",
+            }),
+          ),
+        ]
+      : []),
   ]);
 }
 
