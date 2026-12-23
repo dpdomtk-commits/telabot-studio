@@ -699,17 +699,24 @@ export function encodeWebhookFlowSnapshot(cfg: any): string {
         messagePt: cfg.welcome?.messagePt || "",
         messageEn: cfg.welcome?.messageEn || "",
         mediaMode: cfg.welcome?.mediaMode || "separated",
+        hasSecondaryMessage: Boolean(cfg.welcome?.hasSecondaryMessage),
+        secondaryMessage: cfg.welcome?.secondaryMessage || "",
         hasCtaButton: Boolean(cfg.welcome?.hasCtaButton),
         ctaButtonText: cfg.welcome?.ctaButtonText || "",
         ctaButtonUrl: cfg.welcome?.ctaButtonUrl || "",
+        ctaButtonColor: cfg.welcome?.ctaButtonColor || "",
         redirectButtons: Array.isArray(cfg.welcome?.redirectButtons)
           ? cfg.welcome.redirectButtons.slice(0, 4)
           : [],
         media: compactSnapshotMedia(cfg.welcome?.media),
       },
       gate: {
+        enabled: cfg.gate?.enabled !== false,
         welcomeMessagePt: cfg.gate?.welcomeMessagePt || "",
         welcomeMessageEn: cfg.gate?.welcomeMessageEn || "",
+      },
+      multilingual: {
+        enabled: cfg.multilingual?.enabled !== false,
       },
       plans: {
         deliveryFallback: cfg.plans?.deliveryFallback || "",
