@@ -3474,7 +3474,7 @@ async function dispatchConfiguredUpsells(
       })
       .sort((a: { sortPrice: number }, b: { sortPrice: number }) => a.sortPrice - b.sortPrice);
 
-    const upBtnStyle = telegramButtonStyle((seq as any).buttonColor);
+    const upBtnStyle = telegramButtonStyle((seq as any).buttonColor ?? "green");
     const upRefuseStyle = telegramButtonStyle((seq as any).refuseButtonColor);
     for (const upBtn of preparedUpsells) {
       rows.push([
