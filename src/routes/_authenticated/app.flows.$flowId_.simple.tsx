@@ -183,8 +183,9 @@ export function AdvancedFlowEditorPage() {
     if (simplePixMode) {
       if (bilingualTab !== "pt") setBilingualTab("pt");
       if (previewCurrency !== "BRL") setPreviewCurrency("BRL");
+      if (activeTab === "gate") setActiveTab("welcome");
     }
-  }, [simplePixMode, bilingualTab, previewCurrency]);
+  }, [simplePixMode, bilingualTab, previewCurrency, activeTab]);
 
   // Carrega dados do fluxo e lista de bots do usuário
   const { data: flowData, isLoading } = useQuery({
@@ -346,9 +347,13 @@ export function AdvancedFlowEditorPage() {
     return <Skeleton className="h-[80vh] w-full rounded-2xl bg-surface/40" />;
   }
 
+  const visibleNavSections = simplePixMode
+    ? NAV_SECTIONS.filter((s) => s.id !== "gate")
+    : NAV_SECTIONS;
+
   const activeSectionIdx = Math.max(
     0,
-    NAV_SECTIONS.findIndex((s) => s.id === activeTab),
+    visibleNavSections.findIndex((s) => s.id === activeTab),
   );
   const formatFlowBRL = (cents: number) =>
     (cents / 100).toLocaleString("pt-BR", { style: "currency", currency: "BRL" });
@@ -398,7 +403,7 @@ export function AdvancedFlowEditorPage() {
                 </button>
               )}
               <Badge variant="outline" className="border-cyan-500/30 text-cyan-400 bg-cyan-500/10 text-[10px]">
-                {activeSectionIdx + 1} / {NAV_SECTIONS.length} SEÇÕES
+                {activeSectionIdx + 1} / {visibleNavSections.length} SEÇÕES
               </Badge>
             </div>
             <p className="text-xs text-muted-foreground">Configure toda a jornada do lead em um só lugar</p>
@@ -475,7 +480,7 @@ export function AdvancedFlowEditorPage() {
         <aside className="space-y-5 rounded-2xl border border-border/80 bg-surface/40 p-4 backdrop-blur h-fit">
           <div className="flex items-center justify-between px-1 text-xs font-semibold text-muted-foreground tracking-wider uppercase border-b border-white/5 pb-2.5">
             <span>Navegação</span>
-            <span className="text-cyan-400">{activeSectionIdx + 1} de 13 seções</span>
+            <span className="text-cyan-400">{activeSectionIdx + 1} de {visibleNavSections.length} seções</span>
           </div>
 
           {NAV_CATEGORIES.map((category) => (
@@ -484,7 +489,7 @@ export function AdvancedFlowEditorPage() {
                 {category}
               </p>
               <div className="space-y-1">
-                {NAV_SECTIONS.filter((sec) => sec.category === category).map((sec) => {
+                {visibleNavSections.filter((sec) => sec.category === category).map((sec) => {
                   const Icon = sec.icon;
                   const active = activeTab === sec.id;
                   return (
@@ -784,14 +789,48 @@ export function AdvancedFlowEditorPage() {
               <div className="border-b border-border/60 pb-4">
                 <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
                   <MessageSquare className="size-5 text-primary" />{" "}
-                  {simplePixMode ? "Copy Principal do Bot (Português)" : "Copy Principal do Bot (Inputs Bilíngues)"}
+                  {simplePixMode ? "Copy, Mídias & Botões (/start)" : "Copy Principal do Bot (Inputs Bilíngues)"}
                 </h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {simplePixMode
-                    ? "Mensagem exibida diretamente no /start junto com os botões dos planos PIX."
+                    ? "Enviado diretamente quando o lead dá /start: mídias iniciais, copy em Português e botão CTA ou planos PIX."
                     : "Mensagem exibida imediatamente após o lead selecionar o idioma (a mensagem de boas-vindas anterior é apagada)."}
                 </p>
               </div>
+
+              {simplePixMode && (
+                <div className="space-y-2 rounded-2xl border border-white/10 bg-[#09090E]/90 p-5">
+                  <div className="flex items-center justify-between">
+                    <Label className="text-xs font-semibold text-zinc-300">
+                      Mídias Iniciais do /start (Fotos / Vídeos)
+                    </Label>
+                    <span className="text-[11px] text-zinc-500">Até 10 mídias</span>
+                  </div>
+                  <FlowMediaUploader
+                    media={config.welcome.media}
+                    mode={config.welcome.mediaMode}
+                    onModeChange={(m) =>
+                      setConfig({ ...config, welcome: { ...config.welcome, mediaMode: m } })
+                    }
+                    onChange={(items) =>
+                      setConfig({ ...config, welcome: { ...config.welcome, media: items } })
+                    }
+                    maxItems={10}
+                  />
+                  {config.welcome.media?.length > 2 ? (
+                    <div className="rounded-lg bg-cyan-500/10 border border-cyan-500/30 p-2 text-xs text-cyan-300 flex items-center gap-1.5">
+                      <span>✨</span>
+                      <span>
+                        <strong>Modo Vitrine Ativo ({config.welcome.media.length} mídias):</strong> O bot enviará como carrossel agrupado onde o lead arrasta para o lado para ver as fotos.
+                      </span>
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-zinc-500">
+                      💡 Caso adicione mais de 2 mídias (de 3 a 10 fotos/vídeos), o bot ativará automaticamente a vitrine deslizante.
+                    </p>
+                  )}
+                </div>
+              )}
 
               {/* Alternador Rápido de Idioma da Copy Principal */}
               <div className="rounded-2xl border border-white/10 bg-[#09090E]/90 p-5 space-y-4">
