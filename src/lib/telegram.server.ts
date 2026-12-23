@@ -473,9 +473,10 @@ async function sendTelegramMedia(
     }
   }
 
-  if (!result.ok && cachedFileId.startsWith("http")) {
+  if (!result.ok && (cachedFileId.startsWith("http") || cachedFileId.startsWith("/"))) {
     try {
-      const mediaResp = await fetch(cachedFileId, { signal: AbortSignal.timeout(12_000) });
+      const fetchUrl = cachedFileId.startsWith("/") ? `${publicBaseUrl()}${cachedFileId}` : cachedFileId;
+      const mediaResp = await fetch(fetchUrl, { signal: AbortSignal.timeout(12_000) });
       if (mediaResp.ok) {
         const mime =
           mediaResp.headers.get("content-type")?.split(";")[0]?.trim() ||
@@ -491,20 +492,27 @@ async function sendTelegramMedia(
               : mime.includes("webp")
                 ? "webp"
                 : "jpg";
-        const form = new FormData();
-        form.append("chat_id", String(chatId));
-        if (caption) {
-          form.append("caption", caption);
-          form.append("parse_mode", "HTML");
+        const postForm = async (cap?: string, parseHtml = true): Promise<TelegramSendResult> => {
+          const form = new FormData();
+          form.append("chat_id", String(chatId));
+          if (cap) {
+            form.append("caption", cap);
+            if (parseHtml) form.append("parse_mode", "HTML");
+          }
+          if (replyMarkup) form.append("reply_markup", JSON.stringify(replyMarkup));
+          form.append(field, new Blob([buf], { type: mime }), `${field}.${ext}`);
+          const upRes = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
+            method: "POST",
+            body: form,
+            signal: AbortSignal.timeout(15_000),
+          });
+          return (await upRes.json()) as TelegramSendResult;
+        };
+        let upJson = await postForm(caption, true);
+        if (!upJson?.ok && caption) {
+          upJson = await postForm(caption, false);
+          if (!upJson?.ok) upJson = await postForm(undefined, false);
         }
-        if (replyMarkup) form.append("reply_markup", JSON.stringify(replyMarkup));
-        form.append(field, new Blob([buf], { type: mime }), `${field}.${ext}`);
-        const upRes = await fetch(`https://api.telegram.org/bot${token}/${method}`, {
-          method: "POST",
-          body: form,
-          signal: AbortSignal.timeout(15_000),
-        });
-        const upJson = (await upRes.json()) as TelegramSendResult;
         if (upJson?.ok) {
           result = upJson;
         }
