@@ -1099,6 +1099,7 @@ export async function handleTelegramStart(params: {
 }) {
   const { cfg, flow } = await getCachedBotConfig(params.botId, params.userId);
   const simplePixMode = cfg.gate?.enabled === false || cfg.multilingual?.enabled === false;
+  const hasInitialCta = Boolean(cfg.welcome?.hasCtaButton);
 
   const brlPayload = simplePixMode ? buildBrlPlansPayload(cfg) : null;
 
@@ -1109,7 +1110,18 @@ export async function handleTelegramStart(params: {
       "Olá! Seja muito bem-vindo(a)! 👋\n\nEstamos felizes em ter você aqui.\n\nAntes de continuar, escolha o seu idioma de preferência abaixo / Before continuing, please choose your preferred language below:";
 
   const languageMarkup = simplePixMode
-    ? brlPayload!.replyMarkup
+    ? hasInitialCta
+      ? {
+          inline_keyboard: [
+            [
+              {
+                text: cfg.welcome?.ctaButtonText?.trim() || "💎 Ver Planos VIP",
+                callback_data: "cta_show_plans",
+              },
+            ],
+          ],
+        }
+      : brlPayload!.replyMarkup
     : {
         inline_keyboard: [
           [
@@ -1401,6 +1413,47 @@ export function buildBrlPlansPayload(cfg: any) {
   }
 
   return { text, replyMarkup: { inline_keyboard } };
+}
+
+/**
+ * Expande os planos PIX quando o lead clica no Botão CTA Inicial.
+ * Se houver mensagem secundária configurada, envia a mensagem secundária + planos;
+ * caso contrário, substitui o botão CTA pelos botões dos planos na mesma mensagem (preservando a mídia).
+ */
+export async function handleCtaShowPlans(params: {
+  userId: string;
+  botId: string;
+  token: string;
+  chatId: number;
+  messageId?: number | undefined;
+  isMediaMessage?: boolean | undefined;
+}) {
+  const { cfg } = await getCachedBotConfig(params.botId, params.userId);
+  const { text, replyMarkup } = buildBrlPlansPayload(cfg);
+
+  const secondaryText =
+    cfg.welcome?.hasSecondaryMessage && cfg.welcome?.secondaryMessage?.trim()
+      ? cfg.welcome.secondaryMessage.trim()
+      : "";
+
+  if (secondaryText) {
+    if (params.messageId) {
+      await editMessageReplyMarkup(params.token, params.chatId, params.messageId, { inline_keyboard: [] }).catch(
+        () => undefined,
+      );
+    }
+    await sendMessage(params.token, params.chatId, secondaryText, replyMarkup);
+    return;
+  }
+
+  if (params.messageId) {
+    const edited = await editMessageReplyMarkup(params.token, params.chatId, params.messageId, replyMarkup).catch(
+      () => ({ ok: false }),
+    );
+    if (edited?.ok) return;
+  }
+
+  await sendMessage(params.token, params.chatId, text, replyMarkup);
 }
 
 /**

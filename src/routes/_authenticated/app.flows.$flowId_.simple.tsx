@@ -1146,17 +1146,28 @@ export function AdvancedFlowEditorPage() {
                     </p>
 
                     {bilingualTab === "pt" ? (
-                      /* Em Português: Todos os planos diretamente abaixo da copy */
-                      <div className="space-y-1.5">
-                        {sortPlansByPrice(config.plans.items, "BRL").slice(0, 3).map((p) => (
-                          <div
-                            key={p.id}
-                            className="w-full py-2 rounded-xl bg-[#2481cc] hover:bg-[#2072b4] text-white text-center font-bold text-xs shadow cursor-pointer transition truncate px-2"
-                          >
-                            {p.buttonText?.trim() || `${p.emoji || "💎"} ${p.name} por R$ ${Number(p.price || 0).toFixed(2).replace(".", ",")}`}
+                      config.welcome.hasCtaButton ? (
+                        <div className="space-y-1.5">
+                          <div className="w-full py-2.5 rounded-xl bg-[#2481cc] hover:bg-[#2072b4] text-white text-center font-bold text-xs shadow cursor-pointer transition truncate px-2">
+                            {config.welcome.ctaButtonText?.trim() || "💎 Ver Planos VIP"}
                           </div>
-                        ))}
-                      </div>
+                          <p className="text-[10px] text-center text-zinc-400">
+                            Ao clicar neste botão, os planos são expandidos no Telegram.
+                          </p>
+                        </div>
+                      ) : (
+                        /* Em Português: Todos os planos diretamente abaixo da copy */
+                        <div className="space-y-1.5">
+                          {sortPlansByPrice(config.plans.items, "BRL").slice(0, 3).map((p) => (
+                            <div
+                              key={p.id}
+                              className="w-full py-2 rounded-xl bg-[#2481cc] hover:bg-[#2072b4] text-white text-center font-bold text-xs shadow cursor-pointer transition truncate px-2"
+                            >
+                              {p.buttonText?.trim() || `${p.emoji || "💎"} ${p.name} por R$ ${Number(p.price || 0).toFixed(2).replace(".", ",")}`}
+                            </div>
+                          ))}
+                        </div>
+                      )
                     ) : (
                       /* Em Inglês: Moedas Dólar, Euro e Libra abaixo da copy */
                       <div className="grid grid-cols-3 gap-1.5">

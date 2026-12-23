@@ -296,6 +296,7 @@ async function recordInboundLeadMessage(
 function formatCallbackActionLabel(data: string): string {
   if (data === "lang:pt") return "🇧🇷 Clicou no botão: Português";
   if (data === "lang:en") return "🇺🇸 Clicou no botão: English";
+  if (data === "cta_show_plans") return "👆 Clicou no botão CTA inicial";
   if (data.startsWith("curr:")) return `💱 Selecionou moeda: ${data.slice(5)}`;
   if (data === "view_plans" || data === "nav:plans") return "📋 Clicou em: Ver Planos";
   if (data === "nav:lang") return "🌐 Clicou em: Alterar Idioma";
@@ -379,6 +380,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
             handleTelegramStart,
             handleLanguageSelect,
             handleCurrencySelect,
+            handleCtaShowPlans,
             handleViewPlans,
             sendBrlPlansMenu,
             sendIntlPlansMenu,
@@ -549,6 +551,7 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
           const isFastCallback =
             data === "lang:pt" ||
             data === "lang:en" ||
+            data === "cta_show_plans" ||
             data === "curr:BRL" ||
             data === "curr:USD" ||
             data === "curr:EUR" ||
@@ -627,6 +630,20 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
 
           // 1. Seleção de Idioma (🇧🇷 Português / 🇺🇸 English)
           const cbIsMedia = Boolean((cb?.message as any)?.photo || (cb?.message as any)?.video);
+          if (data === "cta_show_plans") {
+            await handleCtaShowPlans({
+              userId: bot.user_id,
+              botId: bot.id,
+              token: bot.token,
+              chatId,
+              messageId: cb?.message?.message_id,
+              isMediaMessage: Boolean(
+                cb?.message?.photo || cb?.message?.video || cb?.message?.animation || cb?.message?.document,
+              ),
+            });
+            return Response.json({ ok: true });
+          }
+
           if (data === "lang:pt" || data === "lang:en") {
             await handleLanguageSelect({
               userId: bot.user_id,
