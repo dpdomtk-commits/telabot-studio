@@ -255,13 +255,13 @@ export function triggerSaleNotification(params: {
   const title = isRawTitle
     ? params.amountFormatted
     : isApproved
-      ? "💸 Venda Aprovada!"
-      : "⏳ Venda Gerada!";
+      ? "💸 Venda Aprovada"
+      : "⏳ Pagamento gerado";
   const body = isRawTitle
-    ? params.productName || "Novo evento de pagamento no CASHBOT"
+    ? params.productName || "Nova venda"
     : isApproved
-      ? `Você recebeu ${params.amountFormatted} no CASHBOT!${params.productName ? ` (${params.productName})` : ""}`
-      : `Novo pedido de ${params.amountFormatted}${params.productName ? ` (${params.productName})` : ""} aguardando pagamento.`;
+      ? `Pagou ${params.amountFormatted}`
+      : `Gerou PIX de ${params.amountFormatted}`;
   const tag = params.id ? `cashbot-${params.type}-${params.id}` : `cashbot-${params.type}-${Date.now()}`;
 
   if (typeof window !== "undefined" && "Notification" in window && Notification.permission === "granted") {

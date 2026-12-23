@@ -513,17 +513,13 @@ export async function approvePayment(paymentId: string, ip?: string | null) {
 
   const notifTitle =
     notifMode === "compact"
-      ? `${notifEmoji} Venda Aprovada!`
-      : origCurrency !== "BRL"
-        ? `${notifEmoji} Venda Aprovada (${origCurrency}) de ${leadName}!`
-        : `${notifEmoji} Venda Aprovada (PIX) de ${leadName}!`;
+      ? `${notifEmoji} Venda Aprovada`
+      : `${notifEmoji} Venda Aprovada`;
 
   const notifBody =
     notifMode === "compact"
       ? `${notifEmoji} ${origCurrency !== "BRL" ? origFormatted : `R$ ${grossBrlFormatted}`}`
-      : origCurrency !== "BRL"
-        ? `${origFormatted} convertido → R$ ${netBrlFormatted} líquidos na sua carteira (já com desconto de 9,9%) · ${productLabel}`
-        : `R$ ${netBrlFormatted} líquidos na sua carteira (bruto R$ ${grossBrlFormatted}, já com desconto de 9,9%) · ${productLabel}`;
+      : `${leadName} - Pagou ${origCurrency !== "BRL" ? origFormatted : `R$ ${grossBrlFormatted}`}`;
 
   await logActivity(payment.user_id, "pagamento", logMessage, payment.id, {
     ip: ip ?? null,

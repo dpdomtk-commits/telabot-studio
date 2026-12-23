@@ -548,77 +548,73 @@ export function Dashboard() {
                   return {
                     id: `pay-${p.id}`,
                     type: isPaid ? "pago" : "gerado",
-                    title: isPaid
-                      ? `💸 Venda Aprovada (${methodLabel}) · ${leadName}`
-                      : `⏳ ${curr === "BRL" ? "PIX Gerado" : `Pedido Gerado (${curr})`} · ${leadName}`,
+                    title: isPaid ? "Venda Aprovada" : "Pagamento gerado",
                     leadName,
                     subtitle: isPaid
-                      ? `${p.product_name || p.description || "Plano"} · Líq. ${netBrlStr} (-9,9%)`
-                      : `${p.product_name || p.description || "Plano"} · ${origStr}`,
+                      ? `${leadName} - Pagou ${origStr}`
+                      : `${leadName} - Gerou ${curr === "BRL" ? "PIX" : curr} de ${origStr}`,
                     date: p.created_at,
                   };
                 }),
-                ...filteredLeads.map((l) => ({
-                  id: `lead-${l.id}`,
-                  type: "start",
-                  title: `Novo Lead: ${l.name || (l.telegram_username ? `@${l.telegram_username}` : "Iniciou o bot")}`,
-                  subtitle: l.telegram_username ? `@${l.telegram_username}` : "Iniciou via /start",
-                  date: l.created_at,
-                })),
+                ...filteredLeads.map((l) => {
+                  const lName = l.name || (l.telegram_username ? `@${l.telegram_username}` : "Lead");
+                  return {
+                    id: `lead-${l.id}`,
+                    type: "start",
+                    title: "Novo Lead",
+                    subtitle: `${lName} - Iniciou conversa`,
+                    date: l.created_at,
+                  };
+                }),
               ]
                 .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
                 .slice(0, 15)
                 .map((item) => {
                   const isPaid = item.type === "pago";
                   const isGenerated = item.type === "gerado";
+                  const diffMin = Math.max(0, Math.floor((Date.now() - new Date(item.date).getTime()) / 60000));
+                  const relTime =
+                    diffMin < 1
+                      ? "agora"
+                      : diffMin < 60
+                        ? `${diffMin}min`
+                        : diffMin < 1440
+                          ? `${Math.floor(diffMin / 60)}h`
+                          : `${Math.floor(diffMin / 1440)}d`;
 
                   return (
                     <div
                       key={item.id}
-                      className={`rounded-xl border p-3 flex items-center justify-between transition ${
-                        isPaid
-                          ? "border-emerald-500/30 bg-emerald-950/15 hover:bg-emerald-950/25"
-                          : isGenerated
-                          ? "border-amber-500/30 bg-amber-950/15 hover:bg-amber-950/25"
-                          : "border-zinc-800 bg-zinc-900/50 hover:bg-zinc-900/80"
-                      }`}
+                      className="rounded-xl border border-white/[0.08] bg-[#0b0d12] hover:bg-[#11141d] px-3.5 py-3 flex items-center justify-between gap-3 transition"
                     >
-                      <div className="flex items-center gap-3">
+                      <div className="flex items-center gap-3 min-w-0">
                         <span
-                          className={`flex size-7 items-center justify-center rounded-lg border text-xs ${
+                          className={`flex size-9 shrink-0 items-center justify-center rounded-xl border text-sm font-bold ${
                             isPaid
-                              ? "bg-emerald-500/20 text-emerald-400 border-emerald-500/40"
+                              ? "bg-emerald-500/15 text-emerald-400 border-emerald-500/25"
                               : isGenerated
-                              ? "bg-amber-500/20 text-amber-400 border-amber-500/40"
-                              : "bg-zinc-800 text-zinc-400 border-zinc-700/60"
+                              ? "bg-amber-500/15 text-amber-400 border-amber-500/25"
+                              : "bg-slate-800/70 text-sky-300 border-slate-700/60"
                           }`}
                         >
                           {isPaid ? (
-                            <CheckCircle2 className="size-3.5" />
+                            <span className="font-mono font-bold text-sm">$</span>
                           ) : isGenerated ? (
-                            <Zap className="size-3.5" />
+                            <Zap className="size-4" />
                           ) : (
-                            <User className="size-3.5" />
+                            <User className="size-4" />
                           )}
                         </span>
-                        <div>
-                          <p
-                            className={`text-xs font-bold ${
-                              isPaid
-                                ? "text-emerald-300"
-                                : isGenerated
-                                ? "text-amber-300"
-                                : "text-zinc-300 font-medium"
-                            }`}
-                          >
-                            {item.title}
-                          </p>
-                          <p className="text-[11px] text-zinc-400">{item.subtitle}</p>
+                        <div className="min-w-0">
+                          <p className="text-sm font-bold text-white truncate">{item.title}</p>
+                          <p className="text-xs text-zinc-400 truncate">{item.subtitle}</p>
                         </div>
                       </div>
-                      <div className="text-right text-[10px] text-zinc-500">
-                        <p>{formatDate(item.date).slice(11, 16)}</p>
-                        <p>{formatDate(item.date).slice(0, 5)}</p>
+                      <div className="text-right shrink-0">
+                        <p className="text-xs font-mono text-zinc-300">{relTime}</p>
+                        <p className="text-[11px] font-mono text-zinc-500">
+                          {formatDate(item.date).slice(0, 5)}, {formatDate(item.date).slice(11, 16)}
+                        </p>
                       </div>
                     </div>
                   );
