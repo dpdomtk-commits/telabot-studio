@@ -1226,13 +1226,50 @@ export async function handleUpsellPurchase(params: {
       return;
     }
 
+    if (cfg.payments?.testGatewayEnabled === true) {
+      const { deliverForPayment } = await import("@/lib/telegram.server");
+      const nowIso = new Date().toISOString();
+      const { data: testPayment } = await supabaseAdmin
+        .from("payments")
+        .insert({
+          user_id: params.userId,
+          bot_id: params.botId,
+          lead_id: /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(params.leadId)
+            ? params.leadId
+            : null,
+          flow_id: flow?.id || null,
+          amount_cents: 0,
+          fee_cents: 0,
+          net_cents: 0,
+          currency: "BRL",
+          provider: "test_gateway",
+          status: "approved",
+          paid_at: nowIso,
+          description: `Upsell · ${plan.name} [${params.seqId}]`,
+          product_name: `Upsell: ${plan.name}`,
+          success_message: upsellDeliveryMsg,
+        } as never)
+        .select("id")
+        .maybeSingle();
+
+      await sendMessage(
+        params.token,
+        params.chatId,
+        `🧪 <b>[GATEWAY TESTE]</b> Upsell <b>${plan.name}</b> (R$ ${(amountCents / 100).toFixed(2).replace(".", ",")}) aprovado automaticamente!`,
+      );
+      if (testPayment?.id) {
+        await deliverForPayment(testPayment.id);
+      }
+      return;
+    }
+
     const { createPixCharge } = await import("@/lib/finance.server");
     const charge = await createPixCharge({
       userId: params.userId,
       botId: params.botId,
       leadId: params.leadId,
       amountCents,
-      description: `Upsell · ${plan.name} (${plan.duration || "Acesso Imediato"})`,
+      description: `Upsell · ${plan.name} (${plan.duration || "Acesso Imediato"}) [${params.seqId}]`,
       productName: `Upsell: ${plan.name}`,
       successMessage: upsellDeliveryMsg,
       expiresAt: new Date(Date.now() + 30 * 60000).toISOString(),
