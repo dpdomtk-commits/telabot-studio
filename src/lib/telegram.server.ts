@@ -1098,20 +1098,26 @@ export async function handleTelegramStart(params: {
   chatId: number;
 }) {
   const { cfg, flow } = await getCachedBotConfig(params.botId, params.userId);
+  const simplePixMode = cfg.gate?.enabled === false || cfg.multilingual?.enabled === false;
 
-  const welcomeText =
-    cfg.welcome?.startMessage?.trim() ||
-    cfg.gate?.welcomeMessagePt?.trim() ||
-    "Olá! Seja muito bem-vindo(a)! 👋\n\nEstamos felizes em ter você aqui.\n\nAntes de continuar, escolha o seu idioma de preferência abaixo / Before continuing, please choose your preferred language below:";
+  const brlPayload = simplePixMode ? buildBrlPlansPayload(cfg) : null;
 
-  const languageMarkup = {
-    inline_keyboard: [
-      [
-        { text: "🇧🇷 Português", callback_data: "lang:pt" },
-        { text: "🇺🇸 English", callback_data: "lang:en" },
-      ],
-    ],
-  };
+  const welcomeText = simplePixMode
+    ? brlPayload!.text
+    : cfg.welcome?.startMessage?.trim() ||
+      cfg.gate?.welcomeMessagePt?.trim() ||
+      "Olá! Seja muito bem-vindo(a)! 👋\n\nEstamos felizes em ter você aqui.\n\nAntes de continuar, escolha o seu idioma de preferência abaixo / Before continuing, please choose your preferred language below:";
+
+  const languageMarkup = simplePixMode
+    ? brlPayload!.replyMarkup
+    : {
+        inline_keyboard: [
+          [
+            { text: "🇧🇷 Português", callback_data: "lang:pt" },
+            { text: "🇺🇸 English", callback_data: "lang:en" },
+          ],
+        ],
+      };
 
   const rawWelcomeMedia = [
     ...(Array.isArray(cfg.welcome?.media) ? cfg.welcome.media : []),

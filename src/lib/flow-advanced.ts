@@ -190,6 +190,47 @@ export type AdvancedFlowConfig = {
   };
 };
 
+export function isSimplePixFlow(cfg?: Partial<AdvancedFlowConfig> | null): boolean {
+  if (!cfg) return false;
+  return cfg.gate?.enabled === false || cfg.multilingual?.enabled === false;
+}
+
+export const defaultSimplePixConfig = (): AdvancedFlowConfig => {
+  const base = defaultAdvancedConfig();
+  return {
+    ...base,
+    gate: {
+      ...base.gate,
+      enabled: false,
+      currenciesEnabled: {
+        BRL: true,
+        USD: false,
+        EUR: false,
+        GBP: false,
+      },
+    },
+    welcome: {
+      ...base.welcome,
+      startMessage:
+        "Olá! Bem-vindo(a) ao nosso atendimento VIP.\nEscolha seu plano exclusivo abaixo para ter acesso imediato:",
+      message:
+        "Olá! Bem-vindo(a) ao nosso atendimento VIP.\nEscolha seu plano exclusivo abaixo para ter acesso imediato:",
+      messagePt:
+        "Olá! Bem-vindo(a) ao nosso atendimento VIP.\nEscolha seu plano exclusivo abaixo para ter acesso imediato:",
+    },
+    multilingual: {
+      ...base.multilingual,
+      enabled: false,
+      defaultLanguage: "pt",
+      currenciesEnabled: {
+        USD: false,
+        EUR: false,
+        GBP: false,
+      },
+    },
+  };
+};
+
 export const defaultAdvancedConfig = (): AdvancedFlowConfig => ({
   bots: {
     linkedBots: [],

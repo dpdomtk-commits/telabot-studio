@@ -27,7 +27,7 @@ import { supabase } from "@/integrations/supabase/client";
 import { useBots } from "./app.bots";
 import { duplicateFlow } from "@/lib/flow.functions";
 import { exportFlow, importFlow, shareFlow } from "@/lib/flow-share.functions";
-import { defaultAdvancedConfig } from "@/lib/flow-advanced";
+import { defaultAdvancedConfig, defaultSimplePixConfig, isSimplePixFlow } from "@/lib/flow-advanced";
 import { PageHeader, EmptyState } from "@/components/app/PageHeader";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -74,6 +74,7 @@ export type FlowRow = {
   mode: FlowMode;
   share_code: string | null;
   is_active: boolean;
+  simple_config?: Record<string, unknown> | null;
   created_at: string;
   updated_at: string;
   bots: { name: string } | null;
@@ -99,6 +100,7 @@ function FlowsPage() {
   const [name, setName] = useState("");
   const [description, setDescription] = useState("");
   const [botId, setBotId] = useState("");
+  const [flowType, setFlowType] = useState<"simple_pix" | "international">("simple_pix");
 
   const [filter, setFilter] = useState<"live" | "archived">("live");
 
@@ -120,7 +122,7 @@ function FlowsPage() {
         supabase
           .from("flows")
           .select(
-            "id,name,description,bot_id,status,mode,share_code,is_active,created_at,updated_at,bots(name)",
+            "id,name,description,bot_id,status,mode,share_code,is_active,simple_config,created_at,updated_at,bots(name)",
           )
           .eq("user_id", uid)
           .order("updated_at", { ascending: false }),
@@ -157,7 +159,7 @@ function FlowsPage() {
       const { data: userData } = await supabase.auth.getUser();
       if (!userData.user) throw new Error("Sessão expirada");
       const targetMode: FlowMode = "simple";
-      const baseCfg: any = defaultAdvancedConfig();
+      const baseCfg: any = flowType === "simple_pix" ? defaultSimplePixConfig() : defaultAdvancedConfig();
       baseCfg.bots.linkedBots = [parsed.botId];
       const { data: flow, error } = await supabase
         .from("flows")
@@ -389,6 +391,15 @@ function FlowsPage() {
                       </div>
                       <div className="flex shrink-0 flex-col items-end gap-1">
                         <Badge variant={statusVariant[flow.status]}>{statusLabels[flow.status]}</Badge>
+                        {isSimplePixFlow(flow.simple_config as any) ? (
+                          <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-[10px]">
+                            🇧🇷 PT-BR · PIX
+                          </Badge>
+                        ) : (
+                          <Badge variant="outline" className="border-cyan-500/30 bg-cyan-500/10 text-cyan-300 text-[10px]">
+                            🌎 Internacional
+                          </Badge>
+                        )}
                       </div>
                     </div>
 
@@ -553,6 +564,55 @@ function FlowsPage() {
                   ))}
                 </SelectContent>
               </Select>
+            </div>
+
+            <div className="space-y-2">
+              <Label>Tipo de fluxo *</Label>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  onClick={() => setFlowType("simple_pix")}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    flowType === "simple_pix"
+                      ? "border-emerald-400 bg-emerald-500/15 shadow-sm shadow-emerald-500/20"
+                      : "border-white/10 bg-black/40 hover:border-white/25"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-white">🇧🇷 Fluxo Simples (PIX)</span>
+                    {flowType === "simple_pix" && (
+                      <Badge className="bg-emerald-500/20 text-emerald-300 border-emerald-400/40 text-[10px]">
+                        Selecionado
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">
+                    Sem escolha de idioma. Somente em Português, vai direto para a oferta e pagamentos via PIX.
+                  </p>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => setFlowType("international")}
+                  className={`rounded-xl border p-3.5 text-left transition ${
+                    flowType === "international"
+                      ? "border-cyan-400 bg-cyan-500/15 shadow-sm shadow-cyan-500/20"
+                      : "border-white/10 bg-black/40 hover:border-white/25"
+                  }`}
+                >
+                  <div className="flex items-center justify-between">
+                    <span className="text-sm font-bold text-white">🌎 Fluxo Internacional</span>
+                    {flowType === "international" && (
+                      <Badge className="bg-cyan-500/20 text-cyan-300 border-cyan-400/40 text-[10px]">
+                        Selecionado
+                      </Badge>
+                    )}
+                  </div>
+                  <p className="mt-1.5 text-[11px] text-zinc-400 leading-relaxed">
+                    Com escolha de idioma (Português / English) e moedas internacionais (BRL, USD, EUR, GBP).
+                  </p>
+                </button>
+              </div>
             </div>
 
             <div className="space-y-2">

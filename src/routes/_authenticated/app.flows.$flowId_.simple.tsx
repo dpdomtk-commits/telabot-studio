@@ -55,6 +55,7 @@ import {
   compileAdvancedConfig,
   formatCurrencyPrice,
   sortPlansByPrice,
+  isSimplePixFlow,
   type AdvancedFlowConfig,
   type SequenceStep,
 } from "@/lib/flow-advanced";
@@ -440,17 +441,44 @@ export function AdvancedFlowEditorPage() {
         </div>
 
         <div className="flex flex-wrap items-center gap-3">
+          {isSimplePixFlow(config) ? (
+            <Badge variant="outline" className="border-emerald-500/40 bg-emerald-500/10 text-emerald-300 text-xs py-1 px-2.5">
+              🇧🇷 Fluxo Simples (PT-BR · PIX)
+            </Badge>
+          ) : (
+            <Badge variant="outline" className="border-cyan-500/30 bg-cyan-500/10 text-cyan-300 text-xs py-1 px-2.5">
+              🌎 Fluxo Internacional (PT/EN)
+            </Badge>
+          )}
           <div className="flex items-center gap-2 rounded-lg bg-black/50 px-3 py-1.5 border border-white/10 text-xs">
             <Globe className="size-3.5 text-cyan-400" />
-            <span className="text-zinc-300 font-medium">Tradução automática (PT/EN)</span>
+            <span className="text-zinc-300 font-medium">Modo Internacional (PT/EN)</span>
             <Switch
-              checked={config.multilingual?.enabled !== false}
-              onCheckedChange={(checked) =>
+              checked={!isSimplePixFlow(config)}
+              onCheckedChange={(checked) => {
+                if (!checked) {
+                  setBilingualTab("pt");
+                  setPreviewCurrency("BRL");
+                }
                 setConfig({
                   ...config,
-                  multilingual: { ...(config.multilingual || defaultAdvancedConfig().multilingual), enabled: checked },
-                })
-              }
+                  gate: {
+                    ...(config.gate || defaultAdvancedConfig().gate),
+                    enabled: checked,
+                    currenciesEnabled: checked
+                      ? { BRL: true, USD: true, EUR: true, GBP: true }
+                      : { BRL: true, USD: false, EUR: false, GBP: false },
+                  },
+                  multilingual: {
+                    ...(config.multilingual || defaultAdvancedConfig().multilingual),
+                    enabled: checked,
+                    defaultLanguage: "pt",
+                    currenciesEnabled: checked
+                      ? { USD: true, EUR: true, GBP: true }
+                      : { USD: false, EUR: false, GBP: false },
+                  },
+                });
+              }}
             />
           </div>
 
@@ -632,7 +660,9 @@ export function AdvancedFlowEditorPage() {
                     <Sparkles className="size-5 text-[#38BDF8]" /> Bloco Inicial — Boas-vindas (/start)
                   </h2>
                   <p className="text-xs text-muted-foreground mt-0.5">
-                    Disparado automaticamente quando o lead envia /start. Envia as mídias e a copy única vinculada aos botões de idioma.
+                    {isSimplePixFlow(config)
+                      ? "Modo Simples (PT-BR + PIX): no /start o bot envia diretamente as mídias abaixo com a copy em Português e os botões dos planos PIX (sem tela de escolha de idioma)."
+                      : "Disparado automaticamente quando o lead envia /start. Envia as mídias e a copy única vinculada aos botões de idioma."}
                   </p>
                 </div>
                 {/* Barra de métricas rápidas estilo SharkBot */}

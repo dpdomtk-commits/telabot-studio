@@ -505,17 +505,22 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
                   new Promise<null>((r) => setTimeout(() => r(null), 1200)),
                 ])) ??
                 fallbackLeadId;
+              const { cfg: startCfg } = await telegramMod.getCachedBotConfig(bot.id, bot.user_id);
+              const isSimplePix = startCfg.gate?.enabled === false || startCfg.multilingual?.enabled === false;
               const tgLangCode = (update.message?.from?.language_code || "").toLowerCase();
-              const inferredLang: "pt" | "en" =
-                tgLangCode && !tgLangCode.startsWith("pt") ? "en" : "pt";
+              const inferredLang: "pt" | "en" = isSimplePix
+                ? "pt"
+                : tgLangCode && !tgLangCode.startsWith("pt")
+                  ? "en"
+                  : "pt";
               const existingPrefs = await getLeadPreferences(resolvedLeadId, chatId);
-              if (!existingPrefs.language) {
+              if (isSimplePix || !existingPrefs.language) {
                 await telegramMod.setLeadPreferences(
                   bot.user_id,
                   resolvedLeadId,
                   {
                     language: inferredLang,
-                    currency: inferredLang === "en" ? "USD" : "BRL",
+                    currency: isSimplePix ? "BRL" : inferredLang === "en" ? "USD" : "BRL",
                   },
                   chatId,
                 );
