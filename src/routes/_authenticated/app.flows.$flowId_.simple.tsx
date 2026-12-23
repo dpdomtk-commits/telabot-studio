@@ -3325,6 +3325,30 @@ export function AdvancedFlowEditorPage() {
                                             }}
                                           />
                                         </div>
+                                        <div>
+                                          <Label className="text-[10px] text-zinc-400">Cor</Label>
+                                          <select
+                                            className="w-full h-8 rounded-md text-xs bg-[#121218] border border-white/10 text-white px-1.5"
+                                            value={(dsPlan as any).buttonColor || (seq as any).buttonColor || "green"}
+                                            onChange={(e) => {
+                                              const currentPlans = (seq.plans ?? []).map((p, i) =>
+                                                i === dsIdx ? ({ ...p, buttonColor: e.target.value } as any) : p,
+                                              );
+                                              updateDownsellList(
+                                                activeList.map((s) =>
+                                                  s.id === seq.id ? { ...s, plans: currentPlans } : s,
+                                                ),
+                                              );
+                                            }}
+                                          >
+                                            <option value="green">🟢 Verde</option>
+                                            <option value="blue">🔵 Azul</option>
+                                            <option value="red">🔴 Verm.</option>
+                                            <option value="gold">🟡 Ouro</option>
+                                            <option value="purple">🟣 Roxo</option>
+                                            <option value="default">⚪ Padrão</option>
+                                          </select>
+                                        </div>
                                         <Button
                                           type="button"
                                           size="icon"

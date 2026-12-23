@@ -772,11 +772,25 @@ export async function processScheduledDownsells(): Promise<{
           .sort((a, b) => a.sortPrice - b.sortPrice);
 
         for (const entry of preparedOfferPlans) {
+          const flowPlanForColor = flowCfg?.plans?.items?.find(
+            (fp) => fp.id === entry.plan.id || fp.name === entry.plan.name,
+          );
+          const itemColor = String(
+            (entry.plan as any)?.buttonColor || flowPlanForColor?.buttonColor || rawBtnColor || "green",
+          );
+          const itemStyle =
+            itemColor === "green"
+              ? "success"
+              : itemColor === "red"
+                ? "danger"
+                : itemColor === "blue" || itemColor === "gold" || itemColor === "purple"
+                  ? "primary"
+                  : undefined;
           inline_keyboard.push([
             {
               text: entry.btnLabel,
               callback_data: entry.cbData,
-              ...(seqBtnStyle ? { style: seqBtnStyle } : {}),
+              ...(itemStyle ? { style: itemStyle } : {}),
             },
           ]);
         }
