@@ -83,6 +83,16 @@ function AppLayout() {
     },
   });
 
+  // Dispara o worker de downsells agendados a cada 30s enquanto o painel estiver aberto
+  useEffect(() => {
+    const pingDownsells = () => {
+      void fetch("/api/public/cron/downsells", { method: "GET" }).catch(() => undefined);
+    };
+    pingDownsells();
+    const timer = window.setInterval(pingDownsells, 30_000);
+    return () => window.clearInterval(timer);
+  }, []);
+
   // Sincroniza webhooks auto-contidos dos bots na inicialização e ativa listeners em tempo real
   const syncedWebhooksOnceRef = useRef(false);
   useEffect(() => {

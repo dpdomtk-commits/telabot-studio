@@ -21,7 +21,7 @@ SELECT cron.schedule(
   '* * * * *',
   $$
   SELECT net.http_get(
-    url := 'https://telabot-studio.vercel.app/api/public/webhooks/syncpay'
+    url := 'https://www.botcashx.online/api/public/cron/downsells'
   );
   $$
 );
