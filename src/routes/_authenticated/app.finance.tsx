@@ -161,7 +161,7 @@ function FinancePage() {
           .from("payments")
           .select("id,amount_cents,fee_cents,net_cents,currency,status,provider,description,product_name,pix_code,expires_at,created_at,paid_at")
           .eq("user_id", uid)
-          .neq("provider", "test_gateway")
+          .or("provider.is.null,provider.neq.test_gateway")
           .order("created_at", { ascending: false })
           .limit(400),
         supabase

@@ -63,7 +63,7 @@ export function Dashboard() {
           .from("payments")
           .select("id,bot_id,lead_id,amount_cents,net_cents,currency,status,provider,created_at,product_name,description,leads(name,telegram_username)")
           .eq("user_id", uid)
-          .neq("provider", "test_gateway")
+          .or("provider.is.null,provider.neq.test_gateway")
           .order("created_at", { ascending: false })
           .limit(500),
         supabase
@@ -485,7 +485,7 @@ export function Dashboard() {
       {/* Bottom Section: 3 Columns Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-12 gap-4">
         {/* Column 1: Log de Atividades (Cores exatas: Verde para pago, Amarelo para gerado) */}
-        <div className="lg:col-span-4 rounded-2xl border border-white/10 bg-[#09090e] p-5 shadow-xl flex flex-col h-[400px]">
+        <div className="lg:col-span-4 rounded-2xl border border-white/10 bg-[#09090e] p-4 sm:p-5 shadow-xl flex flex-col min-h-[320px] max-h-[440px] lg:h-[400px]">
           <div className="flex items-center justify-between border-b border-white/5 pb-3 mb-3">
             <div className="flex items-center gap-2">
               <Activity className="size-4 text-cyan-400" />

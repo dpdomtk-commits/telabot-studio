@@ -131,7 +131,7 @@ function FlowsPage() {
           .from("payments")
           .select("bot_id,flow_id,amount_cents,net_cents,status,provider")
           .eq("user_id", uid)
-          .neq("provider", "test_gateway"),
+          .or("provider.is.null,provider.neq.test_gateway"),
         supabase.from("subscriptions").select("id,amount_cents,interval_days,status").eq("user_id", uid),
       ]);
       const approved = (payments.data ?? []).filter((p) => p.status === "approved");
