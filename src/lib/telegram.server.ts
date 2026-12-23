@@ -3708,6 +3708,15 @@ export async function deliverForPayment(paymentId: string) {
       error: sent.ok ? null : (sent.error ?? "Falha ao entregar upsell"),
     });
     await logActivity(payment.user_id, "entrega", "upsell entregue", payment.id);
+    await dispatchConfiguredUpsells(bot.token, chatIdNum, sc, {
+      userId: payment.user_id,
+      botId: payment.bot_id,
+      leadId: payment.lead_id,
+      flowId: flow?.id ?? null,
+      orderId: payment.id,
+      paidDescription: payment.description,
+      paidProductName: payment.product_name,
+    });
     await markLeadConverted();
     return;
   }
