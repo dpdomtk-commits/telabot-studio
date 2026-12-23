@@ -124,6 +124,43 @@ function TelegramFormattingToolbar({
   );
 }
 
+function buttonColorPreviewClass(color?: string) {
+  if (color === "green") return "bg-emerald-600 hover:bg-emerald-500";
+  if (color === "red") return "bg-red-600 hover:bg-red-500";
+  if (color === "gold") return "bg-amber-500 hover:bg-amber-400 text-black";
+  if (color === "purple") return "bg-purple-600 hover:bg-purple-500";
+  if (color === "default") return "bg-zinc-700 hover:bg-zinc-600";
+  return "bg-[#2481cc] hover:bg-[#2072b4]";
+}
+
+function ButtonColorSelect({
+  value,
+  onChange,
+  label = "Cor do Botão",
+}: {
+  value?: string;
+  onChange: (next: "default" | "blue" | "green" | "red" | "gold" | "purple") => void;
+  label?: string;
+}) {
+  return (
+    <div className="space-y-1">
+      <Label className="text-[11px] text-zinc-400">{label}</Label>
+      <select
+        value={value || "blue"}
+        onChange={(e) => onChange(e.target.value as any)}
+        className="w-full h-8 rounded-lg border border-white/10 bg-black/60 px-2.5 text-xs text-white"
+      >
+        <option value="blue">🔵 Azul Clássico</option>
+        <option value="green">🟢 Verde Destaque</option>
+        <option value="red">🔴 Vermelho</option>
+        <option value="gold">🟡 Dourado / Âmbar</option>
+        <option value="purple">🟣 Roxo</option>
+        <option value="default">⚪ Padrão Telegram</option>
+      </select>
+    </div>
+  );
+}
+
 export function AdvancedFlowEditorPage() {
   const { flowId } = useParams({ from: "/_authenticated/app/flows/$flowId_/simple" });
   const qc = useQueryClient();
@@ -1094,17 +1131,29 @@ export function AdvancedFlowEditorPage() {
                         />
                       </div>
                       {config.welcome.hasCtaButton ? (
-                        <Input
-                          value={config.welcome.ctaButtonText}
-                          onChange={(e) =>
-                            setConfig({
-                              ...config,
-                              welcome: { ...config.welcome, ctaButtonText: e.target.value },
-                            })
-                          }
-                          placeholder="💎 Ver Planos VIP"
-                          className="h-8 text-xs bg-black/60 border-white/10"
-                        />
+                        <div className="space-y-2">
+                          <Input
+                            value={config.welcome.ctaButtonText}
+                            onChange={(e) =>
+                              setConfig({
+                                ...config,
+                                welcome: { ...config.welcome, ctaButtonText: e.target.value },
+                              })
+                            }
+                            placeholder="💎 Ver Planos VIP"
+                            className="h-8 text-xs bg-black/60 border-white/10"
+                          />
+                          <ButtonColorSelect
+                            label="Cor do Botão CTA"
+                            value={config.welcome.ctaButtonColor}
+                            onChange={(color) =>
+                              setConfig({
+                                ...config,
+                                welcome: { ...config.welcome, ctaButtonColor: color },
+                              })
+                            }
+                          />
+                        </div>
                       ) : null}
                     </div>
 
@@ -1148,7 +1197,9 @@ export function AdvancedFlowEditorPage() {
                     {bilingualTab === "pt" ? (
                       config.welcome.hasCtaButton ? (
                         <div className="space-y-1.5">
-                          <div className="w-full py-2.5 rounded-xl bg-[#2481cc] hover:bg-[#2072b4] text-white text-center font-bold text-xs shadow cursor-pointer transition truncate px-2">
+                          <div
+                            className={`w-full py-2.5 rounded-xl text-white text-center font-bold text-xs shadow cursor-pointer transition truncate px-2 ${buttonColorPreviewClass(config.welcome.ctaButtonColor)}`}
+                          >
                             {config.welcome.ctaButtonText?.trim() || "💎 Ver Planos VIP"}
                           </div>
                           <p className="text-[10px] text-center text-zinc-400">
@@ -3531,28 +3582,52 @@ export function AdvancedFlowEditorPage() {
                         </div>
 
                         <div className="grid gap-4 sm:grid-cols-2">
-                          <div className="space-y-1.5">
-                            <Label>Botão Aceitar (PT)</Label>
-                            <Input
-                              placeholder="✅ Sim, quero aproveitar!"
-                              value={config.orderBump.acceptButtonText}
-                              onChange={(e) =>
+                          <div className="space-y-2">
+                            <div className="space-y-1.5">
+                              <Label>Botão Aceitar (PT)</Label>
+                              <Input
+                                placeholder="✅ Sim, quero aproveitar!"
+                                value={config.orderBump.acceptButtonText}
+                                onChange={(e) =>
+                                  setConfig({
+                                    ...config,
+                                    orderBump: { ...config.orderBump, acceptButtonText: e.target.value },
+                                  })
+                                }
+                              />
+                            </div>
+                            <ButtonColorSelect
+                              label="Cor do Botão Aceitar"
+                              value={config.orderBump.acceptButtonColor ?? "green"}
+                              onChange={(color) =>
                                 setConfig({
                                   ...config,
-                                  orderBump: { ...config.orderBump, acceptButtonText: e.target.value },
+                                  orderBump: { ...config.orderBump, acceptButtonColor: color },
                                 })
                               }
                             />
                           </div>
-                          <div className="space-y-1.5">
-                            <Label>Botão Recusar (PT)</Label>
-                            <Input
-                              placeholder="Não, continuar só com o plano"
-                              value={config.orderBump.refuseButtonText}
-                              onChange={(e) =>
+                          <div className="space-y-2">
+                            <div className="space-y-1.5">
+                              <Label>Botão Recusar (PT)</Label>
+                              <Input
+                                placeholder="Não, continuar só com o plano"
+                                value={config.orderBump.refuseButtonText}
+                                onChange={(e) =>
+                                  setConfig({
+                                    ...config,
+                                    orderBump: { ...config.orderBump, refuseButtonText: e.target.value },
+                                  })
+                                }
+                              />
+                            </div>
+                            <ButtonColorSelect
+                              label="Cor do Botão Recusar"
+                              value={config.orderBump.refuseButtonColor ?? "default"}
+                              onChange={(color) =>
                                 setConfig({
                                   ...config,
-                                  orderBump: { ...config.orderBump, refuseButtonText: e.target.value },
+                                  orderBump: { ...config.orderBump, refuseButtonColor: color },
                                 })
                               }
                             />
@@ -3978,6 +4053,18 @@ export function AdvancedFlowEditorPage() {
                           </div>
                         </div>
 
+                        <ButtonColorSelect
+                          label="Cor do Botão do Pack"
+                          value={(pack as any).buttonColor}
+                          onChange={(color) =>
+                            updatePacks({
+                              items: packItems.map((item) =>
+                                item.id === pack.id ? ({ ...item, buttonColor: color } as any) : item
+                              ),
+                            })
+                          }
+                        />
+
                         <div className="space-y-1.5">
                           <Label>Conteúdo / Link de Entrega</Label>
                           <Textarea
@@ -4088,6 +4175,12 @@ export function AdvancedFlowEditorPage() {
                     </div>
                   </div>
                 </div>
+
+                <ButtonColorSelect
+                  label="Cor do Botão da Prévia"
+                  value={(previewsState as any).buttonColor}
+                  onChange={(color) => updatePreviews({ buttonColor: color } as any)}
+                />
 
                 <FlowMediaUploader
                   media={previewsState.media ?? []}
@@ -4874,6 +4967,16 @@ export function AdvancedFlowEditorPage() {
                           }
                           placeholder="🔓 Entrar no Grupo VIP"
                           className="bg-black/50 border-white/10 text-xs"
+                        />
+                        <ButtonColorSelect
+                          label="Cor do Botão Pós-Aprovação"
+                          value={config.payments.approvedButtonColor ?? "green"}
+                          onChange={(color) =>
+                            setConfig({
+                              ...config,
+                              payments: { ...config.payments, approvedButtonColor: color },
+                            })
+                          }
                         />
                       </div>
                       <div className="space-y-1.5">

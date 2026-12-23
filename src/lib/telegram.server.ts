@@ -1117,6 +1117,9 @@ export async function handleTelegramStart(params: {
               {
                 text: cfg.welcome?.ctaButtonText?.trim() || "💎 Ver Planos VIP",
                 callback_data: "cta_show_plans",
+                ...(telegramButtonStyle(cfg.welcome?.ctaButtonColor)
+                  ? { style: telegramButtonStyle(cfg.welcome?.ctaButtonColor) }
+                  : {}),
               },
             ],
           ],
@@ -1378,24 +1381,34 @@ export function buildBrlPlansPayload(cfg: any) {
   }
 
   // Packs avulsos (Seção 8)
-  const packs = cfg?.packs as { enabled?: boolean; items?: Array<{ id: string; name: string; price: number }> } | undefined;
+  const packs = cfg?.packs as { enabled?: boolean; items?: Array<{ id: string; name: string; price: number; buttonColor?: string }> } | undefined;
   if (packs?.enabled && Array.isArray(packs.items)) {
     for (const pack of packs.items) {
       if (!pack.name?.trim()) continue;
       const cents = Math.max(100, Math.round((Number(pack.price) || 0) * 100));
       const priceStr = (cents / 100).toFixed(2).replace(".", ",");
       const shortTitle = pack.name.trim().slice(0, 22);
+      const packStyle = telegramButtonStyle(pack.buttonColor);
       inline_keyboard.push([
-        { text: `📦 ${pack.name.trim().slice(0, 26)} — R$ ${priceStr}`, callback_data: `rmk_pix:${cents}:${shortTitle}` },
+        {
+          text: `📦 ${pack.name.trim().slice(0, 26)} — R$ ${priceStr}`,
+          callback_data: `rmk_pix:${cents}:${shortTitle}`,
+          ...(packStyle ? { style: packStyle } : {}),
+        },
       ]);
     }
   }
 
   // Prévia que some (Seção 9)
-  const previews = cfg?.previews as { enabled?: boolean; buttonText?: string } | undefined;
+  const previews = cfg?.previews as { enabled?: boolean; buttonText?: string; buttonColor?: string } | undefined;
   if (previews?.enabled) {
+    const prevStyle = telegramButtonStyle(previews.buttonColor);
     inline_keyboard.push([
-      { text: previews.buttonText?.trim() || "👀 Ver Prévia Grátis", callback_data: "view_preview" },
+      {
+        text: previews.buttonText?.trim() || "👀 Ver Prévia Grátis",
+        callback_data: "view_preview",
+        ...(prevStyle ? { style: prevStyle } : {}),
+      },
     ]);
   }
 

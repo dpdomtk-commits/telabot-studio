@@ -1,3 +1,5 @@
+export type ButtonColor = "default" | "blue" | "green" | "red" | "gold" | "purple";
+
 export type FlowMedia = {
   id: string;
   url?: string;
@@ -75,6 +77,7 @@ export type AdvancedFlowConfig = {
     hasCtaButton: boolean;
     ctaButtonText: string;
     ctaButtonUrl: string;
+    ctaButtonColor?: ButtonColor;
     redirectButtons: { id: string; label: string; url: string; active: boolean }[];
     miniAppEnabled: boolean;
   };
@@ -133,8 +136,10 @@ export type AdvancedFlowConfig = {
     descriptionEn?: string;
     acceptButtonText: string;
     acceptButtonTextEn?: string;
+    acceptButtonColor?: ButtonColor;
     refuseButtonText: string;
     refuseButtonTextEn?: string;
+    refuseButtonColor?: ButtonColor;
     ctaMessage: string;
     ctaMessageEn?: string;
     media: FlowMedia[];
@@ -165,6 +170,7 @@ export type AdvancedFlowConfig = {
     approvedMessagePt?: string;
     approvedButtonText?: string;
     approvedButtonUrl?: string;
+    approvedButtonColor?: ButtonColor;
   };
   multilingual: {
     enabled: boolean;
