@@ -91,7 +91,7 @@ export async function createChargeWithFallback(args: {
     const { createOmegaPixCharge } = await import("@/lib/payments/omegapay.server");
     const result = await createOmegaPixCharge(args.input);
     if (result.pixCode) {
-      await logAttempt({
+      void logAttempt({
         userId: args.userId,
         gatewayId: null,
         paymentId: args.input.chargeId,
@@ -99,7 +99,7 @@ export async function createChargeWithFallback(args: {
         success: true,
         amountCents: args.input.amountCents,
         latencyMs: Date.now() - omegaStarted,
-      });
+      }).catch(() => undefined);
       return {
         gatewayId: null,
         provider: "omegapay",
