@@ -152,7 +152,7 @@ function LeadsPage() {
       if (!uid) return { leads: [] as Lead[], payments: [], conversations: [] };
       let q = supabase
         .from("leads")
-        .select("id,bot_id,name,telegram_id,telegram_username,status,tags,created_at,bots(name,telegram_username)")
+        .select("id,bot_id,name,telegram_id,telegram_username,status,created_at,bots(name,telegram_username)")
         .eq("user_id", uid)
         .order("created_at", { ascending: false })
         .limit(300);

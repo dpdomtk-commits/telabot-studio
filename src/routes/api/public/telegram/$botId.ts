@@ -463,17 +463,18 @@ export const Route = createFileRoute("/api/public/telegram/$botId")({
               try {
                 const { data: leadRow } = await supabaseAdmin
                   .from("leads")
-                  .select("id,tags")
+                  .select("id")
                   .eq("bot_id", bot.id)
                   .eq("telegram_id", tgId)
                   .maybeSingle();
                 if (leadRow?.id) {
-                  const currentTags = Array.isArray((leadRow as any).tags) ? ((leadRow as any).tags as string[]) : [];
                   const isBlocked = newStatus === "kicked" || newStatus === "left";
-                  const nextTags = isBlocked
-                    ? Array.from(new Set([...currentTags, "bloqueou_bot"]))
-                    : currentTags.filter((t) => t !== "bloqueou_bot");
-                  await supabaseAdmin.from("leads").update({ tags: nextTags } as never).eq("id", leadRow.id);
+                  await supabaseAdmin.from("activity_logs").insert({
+                    user_id: bot.user_id,
+                    entity: "lead_blocked",
+                    entity_id: leadRow.id,
+                    action: isBlocked ? "blocked" : "unblocked",
+                  } as never);
                 }
               } catch {}
             }
