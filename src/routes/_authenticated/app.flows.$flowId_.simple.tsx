@@ -296,7 +296,7 @@ export function AdvancedFlowEditorPage() {
       const selectedBotId = targetBotIds[0] || flowData?.bot_id;
       const nowIso = new Date().toISOString();
 
-      // 1. Salva o fluxo como ATIVO e sincroniza o simple_config imediatamente
+      // 1. Salva o fluxo como ATIVO e sincroniza o simple_config em 1 única requisição rápida
       const { error } = await supabase
         .from("flows")
         .update({
@@ -311,24 +311,8 @@ export function AdvancedFlowEditorPage() {
 
       if (error) throw error;
 
-      // 2. Sincroniza outros fluxos do mesmo bot para evitar conflito de execução
-      for (const bId of targetBotIds) {
-        await supabase
-          .from("flows")
-          .update({
-            simple_config: normalizedConfig as never,
-            status: "draft",
-            is_active: false,
-            updated_at: nowIso,
-          })
-          .eq("bot_id", bId)
-          .neq("id", flowId);
-
-        await supabase.from("bots").update({ status: "active" }).eq("id", bId);
-      }
-
-      // 3. Garante persistência server-side primeiro, atualiza webhook com o fluxo recém-salvo e aquece cache no Telegram
-      await syncFlowConfig({
+      // 2. Sincroniza cache do servidor, outros fluxos do bot e webhook do Telegram em segundo plano (não bloqueia a UI)
+      void syncFlowConfig({
         data: {
           flowId,
           botIds: targetBotIds,
@@ -336,71 +320,7 @@ export function AdvancedFlowEditorPage() {
         },
       }).catch(() => undefined);
 
-      if (selectedBotId) {
-        const { data: sessData } = await supabase.auth.getSession();
-        const accessToken = sessData.session?.access_token;
-        if (accessToken) {
-          await fetch("/api/push-subscribe", {
-            method: "POST",
-            headers: {
-              "Content-Type": "application/json",
-              Authorization: `Bearer ${accessToken}`,
-            },
-            body: JSON.stringify({
-              action: "invalidate_bot_cache",
-              botId: selectedBotId,
-              flowId,
-              simpleConfig: normalizedConfig,
-            }),
-          }).catch(() => undefined);
-        }
-      }
-
-      // 4. Compila nós e conexões reais em bloco protegido para nunca impedir o salvamento
-      try {
-        const compiled = compileAdvancedConfig(normalizedConfig);
-        await supabase.from("flow_connections").delete().eq("flow_id", flowId);
-        await supabase.from("flow_steps").delete().eq("flow_id", flowId);
-
-        const idMap = new Map<string, string>();
-        for (const step of compiled.steps) {
-          const { data: created } = await (supabase.from("flow_steps") as any)
-            .insert({
-              flow_id: flowId,
-              user_id: flowData?.user_id || "",
-              type: step.type,
-              title: step.title,
-              config: step.config,
-              position: step.position,
-              position_x: step.position_x,
-              position_y: step.position_y,
-            })
-            .select("id")
-            .maybeSingle();
-          if (created) idMap.set(step.key, created.id);
-        }
-
-        const rows = compiled.connections
-          .map((c) => ({
-            user_id: flowData?.user_id || "",
-            flow_id: flowId,
-            source_step_id: idMap.get(c.source) ?? null,
-            target_step_id: idMap.get(c.target) ?? null,
-            source_handle: c.sourceHandle ?? null,
-            label: c.label ?? null,
-          }))
-          .filter((c): c is typeof c & { source_step_id: string; target_step_id: string } =>
-            Boolean(c.source_step_id && c.target_step_id),
-          );
-
-        if (rows.length > 0) {
-          await (supabase.from("flow_connections") as any).insert(rows);
-        }
-      } catch (compileErr) {
-        console.warn("[flow-steps-sync-warn]", compileErr);
-      }
-
-      // 5. Atualiza cache local sem perder edições
+      // 3. Atualiza cache local sem perder edições
       qc.setQueryData(["flow", flowId], (old: any) =>
         old
           ? {

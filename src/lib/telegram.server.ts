@@ -127,8 +127,18 @@ async function fetchBotConfigEntry(
   if (existing) return existing;
 
   const task = (async () => {
-    const flow = await resolveBotFlow(botId, userId);
     const { normalizeAdvancedConfig } = await import("@/lib/flow-advanced");
+
+    // Se temos snapshot auto-contido na URL do webhook, limita espera do DB a 450ms
+    // para garantir /start instantâneo mesmo em cold start da Vercel
+    const dbPromise = resolveBotFlow(botId, userId);
+    const flow = fallbackSnapshot
+      ? await Promise.race([
+          dbPromise,
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 450)),
+        ])
+      : await dbPromise;
+
     const hasDbConfig = Boolean(flow?.simple_config && typeof flow.simple_config === "object");
     const sourceConfig = hasDbConfig ? flow!.simple_config : (fallbackSnapshot ?? null);
     const cfg = normalizeAdvancedConfig(sourceConfig as any);
@@ -140,6 +150,18 @@ async function fetchBotConfigEntry(
       refreshing: false,
     };
     botConfigCache.set(botId, entry);
+
+    // Se caiu no fallback por timeout, atualiza o cache assim que o DB responder
+    if (!hasDbConfig && fallbackSnapshot) {
+      void dbPromise
+        .then((freshFlow) => {
+          if (freshFlow?.simple_config && typeof freshFlow.simple_config === "object") {
+            setCachedBotConfig(botId, freshFlow, normalizeAdvancedConfig(freshFlow.simple_config as any));
+          }
+        })
+        .catch(() => undefined);
+    }
+
     return entry;
   })().finally(() => {
     botConfigInFlight.delete(botId);
@@ -1173,7 +1195,7 @@ export async function handleTelegramStart(params: {
       }
 
       if (sentOk) {
-        await persistUpgradedMediaFileIds(flow, cfg, usedTargets, webhookCtx);
+        void persistUpgradedMediaFileIds(flow, cfg, usedTargets, webhookCtx).catch(() => undefined);
         return;
       }
 

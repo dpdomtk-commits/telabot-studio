@@ -236,44 +236,35 @@ export const syncFlowConfig = createServerFn({ method: "POST" })
     }
 
     const validBotIds = ownedBots.map((b) => b.id);
-    for (const botId of validBotIds) {
-      await Promise.allSettled([
-        context.supabase
-          .from("flows")
-          .update({
-            simple_config: normalized as never,
-            status: "draft",
-            is_active: false,
-            updated_at: nowIso,
-          })
-          .eq("bot_id", botId)
-          .eq("user_id", context.userId)
-          .neq("id", data.flowId),
-        supabaseAdmin
-          .from("flows")
-          .update({
-            simple_config: normalized as never,
-            status: "draft",
-            is_active: false,
-            updated_at: nowIso,
-          })
-          .eq("bot_id", botId)
-          .eq("user_id", context.userId)
-          .neq("id", data.flowId),
-        context.supabase
-          .from("bots")
-          .update({ status: "active" })
-          .eq("id", botId)
-          .eq("user_id", context.userId),
-      ]);
+    await Promise.allSettled(
+      validBotIds.map(async (botId) => {
+        await Promise.allSettled([
+          context.supabase
+            .from("flows")
+            .update({
+              simple_config: normalized as never,
+              status: "draft",
+              is_active: false,
+              updated_at: nowIso,
+            })
+            .eq("bot_id", botId)
+            .eq("user_id", context.userId)
+            .neq("id", data.flowId),
+          context.supabase
+            .from("bots")
+            .update({ status: "active" })
+            .eq("id", botId)
+            .eq("user_id", context.userId),
+        ]);
 
-      invalidateBotCache(botId);
-      setCachedBotConfig(
-        botId,
-        { id: data.flowId, is_active: true, simple_config: normalized },
-        normalized,
-      );
-    }
+        invalidateBotCache(botId);
+        setCachedBotConfig(
+          botId,
+          { id: data.flowId, is_active: true, simple_config: normalized },
+          normalized,
+        );
+      }),
+    );
 
     if (ownedBots.length > 0) {
       const reqHost = getRequest()?.headers.get("host") ?? "";
