@@ -2904,6 +2904,29 @@ export async function handlePixPlanPurchase(params: {
             flowId: flow?.id,
           }),
         ),
+        (async () => {
+          // Registra no chat com o lead (aparece no log da conversa) que o PIX foi gerado
+          const chatMsg = {
+            id: `pixgen-${charge.id}`,
+            direction: "in" as const,
+            kind: "pix_generated",
+            body: `💠 Gerou PIX · ${plan.name} · R$ ${priceFormatted}`,
+            file_id: null,
+            file_name: null,
+            telegram_message_id: null,
+            created_at: new Date().toISOString(),
+          };
+          appendLeadChatMemory([params.leadId, params.chatId, `${params.botId}:${params.chatId}`], chatMsg);
+          if (isUuid(params.leadId)) {
+            await supabaseAdmin.from("activity_logs").insert({
+              user_id: params.userId,
+              entity: "lead_chat_msg",
+              entity_id: params.leadId,
+              action: "in",
+              metadata: chatMsg as never,
+            });
+          }
+        })(),
       ];
 
       if (usedFallback) {
