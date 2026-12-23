@@ -75,9 +75,23 @@ function SettingsPage() {
   async function saveNotifSettings(e: React.FormEvent): Promise<void> {
     e.preventDefault();
     setSavingNotif(true);
-    const { error } = await supabase.auth.updateUser({
-      data: { notif_mode: notifMode, notif_emoji: notifEmoji },
-    });
+    const [{ error }, { data: userData }] = await Promise.all([
+      supabase.auth.updateUser({
+        data: { notif_mode: notifMode, notif_emoji: notifEmoji },
+      }),
+      supabase.auth.getUser(),
+    ]);
+    if (userData.user?.id) {
+      await supabase
+        .from("activity_logs")
+        .insert({
+          user_id: userData.user.id,
+          entity: "notif_prefs",
+          action: "config",
+          metadata: { notif_mode: notifMode, notif_emoji: notifEmoji } as never,
+        })
+        .catch(() => undefined);
+    }
     setSavingNotif(false);
     if (error) {
       toast.error(error.message);

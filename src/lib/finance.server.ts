@@ -503,11 +503,27 @@ export async function approvePayment(paymentId: string, ip?: string | null) {
   let notifMode: "full" | "compact" = "full";
   let notifEmoji = "💸";
   try {
-    const { data: userRes } = await supabaseAdmin.auth.admin.getUserById(payment.user_id);
-    const meta = (userRes?.user?.user_metadata ?? {}) as Record<string, unknown>;
-    if (meta.notif_mode === "compact") notifMode = "compact";
-    if (typeof meta.notif_emoji === "string" && meta.notif_emoji.trim()) {
-      notifEmoji = meta.notif_emoji.trim();
+    const { data: prefRow } = await supabaseAdmin
+      .from("activity_logs")
+      .select("metadata")
+      .eq("user_id", payment.user_id)
+      .eq("entity", "notif_prefs")
+      .order("created_at", { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    const prefMeta = (prefRow?.metadata ?? null) as Record<string, unknown> | null;
+    if (prefMeta) {
+      if (prefMeta.notif_mode === "compact") notifMode = "compact";
+      if (typeof prefMeta.notif_emoji === "string" && prefMeta.notif_emoji.trim()) {
+        notifEmoji = prefMeta.notif_emoji.trim();
+      }
+    } else {
+      const { data: userRes } = await supabaseAdmin.auth.admin.getUserById(payment.user_id);
+      const meta = (userRes?.user?.user_metadata ?? {}) as Record<string, unknown>;
+      if (meta.notif_mode === "compact") notifMode = "compact";
+      if (typeof meta.notif_emoji === "string" && meta.notif_emoji.trim()) {
+        notifEmoji = meta.notif_emoji.trim();
+      }
     }
   } catch {}
 
