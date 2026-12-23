@@ -124,6 +124,18 @@ function TelegramFormattingToolbar({
   );
 }
 
+const DURATION_PRESETS = [
+  "Diário",
+  "Semanal",
+  "Quinzenal",
+  "Mensal",
+  "Trimestral",
+  "Semestral",
+  "Anual",
+  "Vitalício",
+  "Acesso Único",
+] as const;
+
 function buttonColorPreviewClass(color?: string) {
   if (color === "green") return "bg-emerald-600 hover:bg-emerald-500";
   if (color === "red") return "bg-red-600 hover:bg-red-500";
@@ -2510,10 +2522,13 @@ export function AdvancedFlowEditorPage() {
                                     </div>
                                     <div>
                                       <Label className="text-[10px] text-zinc-400">Duração</Label>
-                                      <Input
-                                        className="h-8 text-xs bg-[#121218] border-white/10 text-white"
-                                        value={upPlan.duration || ""}
-                                        placeholder="Vitalício"
+                                      <select
+                                        className="w-full h-8 rounded-md text-xs bg-[#121218] border border-white/10 text-white px-2"
+                                        value={
+                                          DURATION_PRESETS.includes((upPlan.duration || "Vitalício") as any)
+                                            ? upPlan.duration || "Vitalício"
+                                            : "Vitalício"
+                                        }
                                         onChange={(e) => {
                                           const currentPlans = (seq.plans ?? []).map((p, i) =>
                                             i === upIdx ? { ...p, duration: e.target.value } : p,
@@ -2523,7 +2538,13 @@ export function AdvancedFlowEditorPage() {
                                           );
                                           setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
                                         }}
-                                      />
+                                      >
+                                        {DURATION_PRESETS.map((dur) => (
+                                          <option key={dur} value={dur}>
+                                            {dur}
+                                          </option>
+                                        ))}
+                                      </select>
                                     </div>
                                     <div>
                                       <Label className="text-[10px] text-zinc-400">Preço Original (R$)</Label>
@@ -2601,6 +2622,77 @@ export function AdvancedFlowEditorPage() {
                                 </Button>
                               </div>
                             )}
+                          </div>
+
+                          {/* Entrega deste Upsell (Entrega do Fluxo -> Próximo Upsell OU Link Externo) + Botão Recusar */}
+                          <div className="grid gap-3 sm:grid-cols-2 rounded-xl border border-white/10 bg-black/40 p-3.5">
+                            <div className="space-y-2">
+                              <Label className="text-xs font-bold text-white">Entrega após pagar este Upsell</Label>
+                              <select
+                                value={seq.deliveryType || "flow"}
+                                onChange={(e) => {
+                                  const nextType = e.target.value as "flow" | "external";
+                                  const updated = config.upsell.sequences.map((s) =>
+                                    s.id === seq.id ? { ...s, deliveryType: nextType } : s,
+                                  );
+                                  setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                }}
+                                className="w-full h-8 rounded-lg border border-white/10 bg-[#121218] px-2.5 text-xs text-white"
+                              >
+                                <option value="flow">🔄 Entrega do Fluxo (Continua para o próximo Upsell)</option>
+                                <option value="external">🔗 Link Externo / Entrega Final</option>
+                              </select>
+                              {seq.deliveryType === "external" ? (
+                                <Input
+                                  className="h-8 text-xs bg-[#121218] border-white/10 text-white"
+                                  placeholder="https://t.me/+seu-grupo-ou-link-externo"
+                                  value={seq.deliveryDestination || ""}
+                                  onChange={(e) => {
+                                    const updated = config.upsell.sequences.map((s) =>
+                                      s.id === seq.id ? { ...s, deliveryDestination: e.target.value } : s,
+                                    );
+                                    setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                  }}
+                                />
+                              ) : (
+                                <p className="text-[10px] text-zinc-400">
+                                  Após o cliente pagar, o fluxo dispara automaticamente o próximo Upsell da sequência.
+                                </p>
+                              )}
+                            </div>
+
+                            <div className="space-y-2">
+                              <div className="flex items-center justify-between">
+                                <div>
+                                  <Label className="text-xs font-bold text-white">Esconder Botão Recusar</Label>
+                                  <p className="text-[10px] text-zinc-400">
+                                    Quando ativado, não exibe o botão de recusar neste Upsell.
+                                  </p>
+                                </div>
+                                <Switch
+                                  checked={!seq.showRefuseButton}
+                                  onCheckedChange={(hide) => {
+                                    const updated = config.upsell.sequences.map((s) =>
+                                      s.id === seq.id ? { ...s, showRefuseButton: !hide } : s,
+                                    );
+                                    setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                  }}
+                                />
+                              </div>
+                              {seq.showRefuseButton ? (
+                                <Input
+                                  className="h-8 text-xs bg-[#121218] border-white/10 text-white"
+                                  placeholder="Não quero, obrigado"
+                                  value={seq.refuseButtonText || ""}
+                                  onChange={(e) => {
+                                    const updated = config.upsell.sequences.map((s) =>
+                                      s.id === seq.id ? { ...s, refuseButtonText: e.target.value } : s,
+                                    );
+                                    setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                  }}
+                                />
+                              ) : null}
+                            </div>
                           </div>
                         </div>
                       )}
@@ -3338,6 +3430,31 @@ export function AdvancedFlowEditorPage() {
                         }}
                       />
                     </div>
+                  </div>
+
+                  {/* Duração do Order Bump (Pré-definida) */}
+                  <div className="space-y-1.5">
+                    <Label>Duração do Order Bump</Label>
+                    <select
+                      value={
+                        DURATION_PRESETS.includes((config.orderBump.duration || "Vitalício") as any)
+                          ? config.orderBump.duration || "Vitalício"
+                          : "Vitalício"
+                      }
+                      onChange={(e) =>
+                        setConfig({
+                          ...config,
+                          orderBump: { ...config.orderBump, duration: e.target.value },
+                        })
+                      }
+                      className="w-full h-9 rounded-lg border border-white/10 bg-black/60 px-3 text-xs text-white"
+                    >
+                      {DURATION_PRESETS.map((dur) => (
+                        <option key={dur} value={dur}>
+                          {dur}
+                        </option>
+                      ))}
+                    </select>
                   </div>
 
                   {/* Preços Internacionais do Order Bump (USD • EUR • GBP) */}

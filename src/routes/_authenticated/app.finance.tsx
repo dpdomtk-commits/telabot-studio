@@ -3,7 +3,10 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { toast } from "sonner";
 import QRCode from "qrcode";
-import { Copy, Wallet, Clock, ArrowDownToLine, TrendingUp, Flame, Search, Percent, CheckCircle2, Receipt } from "lucide-react";
+import { Copy, Wallet, Clock, ArrowDownToLine, TrendingUp, Flame, Search, Percent, CheckCircle2, Receipt, FlaskConical } from "lucide-react";
+import { Switch } from "@/components/ui/switch";
+import { normalizeAdvancedConfig } from "@/lib/flow-advanced";
+import { syncFlowConfig } from "@/lib/flow.functions";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { supabase } from "@/integrations/supabase/client";
 import { getFinanceFees, requestWithdrawal } from "@/lib/finance.functions";
@@ -59,6 +62,68 @@ function toCents(value: string) {
 function FinancePage() {
   const qc = useQueryClient();
   const [periodFilter, setPeriodFilter] = useState<"today" | "7d" | "30d" | "all">("30d");
+  const [testFlowId, setTestFlowId] = useState<string>("");
+  const [savingTestGw, setSavingTestGw] = useState(false);
+
+  const { data: userFlows = [] } = useQuery({
+    queryKey: ["finance-user-flows"],
+    queryFn: async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      const uid = userData.user?.id;
+      if (!uid) return [];
+      const { data: rows } = await supabase
+        .from("flows")
+        .select("id,name,bot_id,simple_config")
+        .eq("user_id", uid)
+        .neq("status", "archived")
+        .order("updated_at", { ascending: false });
+      return rows ?? [];
+    },
+  });
+
+  useEffect(() => {
+    if (!testFlowId && userFlows.length > 0 && userFlows[0]?.id) {
+      setTestFlowId(userFlows[0].id);
+    }
+  }, [testFlowId, userFlows]);
+
+  const selectedTestFlow = userFlows.find((f) => f.id === testFlowId) ?? null;
+  const isTestGatewayActive = Boolean((selectedTestFlow?.simple_config as any)?.payments?.testGatewayEnabled);
+
+  async function toggleTestGateway(enabled: boolean) {
+    if (!selectedTestFlow) {
+      toast.error("Selecione um fluxo primeiro");
+      return;
+    }
+    setSavingTestGw(true);
+    try {
+      const normalized = normalizeAdvancedConfig(selectedTestFlow.simple_config);
+      normalized.payments = { ...normalized.payments, testGatewayEnabled: enabled };
+      const { error } = await supabase
+        .from("flows")
+        .update({ simple_config: normalized as never, updated_at: new Date().toISOString() })
+        .eq("id", selectedTestFlow.id);
+      if (error) throw error;
+
+      const botIds = Array.from(
+        new Set([...(normalized.bots?.linkedBots || []), ...(selectedTestFlow.bot_id ? [selectedTestFlow.bot_id] : [])].filter(Boolean)),
+      );
+      void syncFlowConfig({
+        data: { flowId: selectedTestFlow.id, botIds, simpleConfig: normalized },
+      }).catch(() => undefined);
+
+      await qc.invalidateQueries({ queryKey: ["finance-user-flows"] });
+      toast.success(
+        enabled
+          ? `Gateway Teste ATIVADO no fluxo "${selectedTestFlow.name}" — pedidos serão aprovados automaticamente!`
+          : `Gateway Teste desativado no fluxo "${selectedTestFlow.name}".`,
+      );
+    } catch (e: any) {
+      toast.error(e?.message || "Erro ao atualizar Gateway Teste");
+    } finally {
+      setSavingTestGw(false);
+    }
+  }
 
   const { data, isLoading } = useQuery({
     queryKey: ["finance"],
@@ -198,6 +263,56 @@ function FinancePage() {
         title="Financeiro"
         description="Sua carteira interna, saldo, recebimentos PIX e solicitação de saques."
       />
+
+      {/* Gateway Teste — Aprovação Automática por Fluxo */}
+      <div className="rounded-2xl border border-amber-500/30 bg-gradient-to-r from-amber-950/30 via-black/70 to-black p-4 flex flex-col lg:flex-row lg:items-center justify-between gap-4 shadow-lg">
+        <div className="flex items-start gap-3">
+          <span className="flex size-10 shrink-0 items-center justify-center rounded-xl bg-amber-500/20 text-amber-400 border border-amber-500/40">
+            <FlaskConical className="size-5" />
+          </span>
+          <div>
+            <div className="flex flex-wrap items-center gap-2">
+              <h3 className="font-bold text-white text-sm">Gateway Teste (Aprovação Automática)</h3>
+              {isTestGatewayActive ? (
+                <Badge className="bg-amber-500/20 text-amber-300 border border-amber-500/40 text-[10px]">
+                  ATIVO — Aprovando pedidos automaticamente
+                </Badge>
+              ) : (
+                <Badge variant="outline" className="border-white/15 text-zinc-400 text-[10px]">
+                  Desativado
+                </Badge>
+              )}
+            </div>
+            <p className="text-xs text-zinc-400 mt-0.5">
+              Selecione um fluxo e ative para aprovar automaticamente todos os pedidos de venda (ideal para testar entregas, Order Bump e Upsells sem pagar PIX real).
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap items-center gap-3 shrink-0">
+          <Select value={testFlowId} onValueChange={setTestFlowId}>
+            <SelectTrigger className="w-56 bg-black/60 border-white/15 text-xs text-white h-9">
+              <SelectValue placeholder="Selecione um fluxo" />
+            </SelectTrigger>
+            <SelectContent>
+              {userFlows.map((f) => (
+                <SelectItem key={f.id} value={f.id}>
+                  {f.name}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+          <div className="flex items-center gap-2 rounded-xl border border-white/10 bg-black/50 px-3 py-1.5">
+            <span className="text-xs font-medium text-zinc-300">
+              {isTestGatewayActive ? "Ativo" : "Ativar"}
+            </span>
+            <Switch
+              disabled={savingTestGw || !selectedTestFlow}
+              checked={isTestGatewayActive}
+              onCheckedChange={(checked) => void toggleTestGateway(checked)}
+            />
+          </div>
+        </div>
+      </div>
 
       {/* Banner CashX Pay Ativo */}
       <div className="rounded-2xl border border-cyan-500/30 bg-gradient-to-r from-cyan-950/40 via-blue-950/30 to-black p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3 shadow-lg">

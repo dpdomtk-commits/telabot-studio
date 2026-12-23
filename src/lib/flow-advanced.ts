@@ -33,6 +33,7 @@ export type SequenceStep = {
     originalPrice: number;
     discountPrice: number;
   }[];
+  deliveryType?: "flow" | "external";
   deliveryDestination?: string;
   deliveryDestinationEn?: string;
   deliveryMessage?: string;
@@ -128,6 +129,7 @@ export type AdvancedFlowConfig = {
     initialFlowEnabled: boolean;
     productName: string;
     productNameEn?: string;
+    duration?: string;
     price: number;
     priceUsd?: number;
     priceEur?: number;
@@ -171,6 +173,7 @@ export type AdvancedFlowConfig = {
     approvedButtonText?: string;
     approvedButtonUrl?: string;
     approvedButtonColor?: ButtonColor;
+    testGatewayEnabled?: boolean;
   };
   multilingual: {
     enabled: boolean;

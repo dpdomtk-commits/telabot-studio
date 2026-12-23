@@ -2691,6 +2691,42 @@ export async function handlePixPlanPurchase(params: {
       ? `\n\n🎁 <b>Entrega ${bumpName}:</b>\n${cfg.orderBump.deliveryDestination.trim()}`
       : "";
 
+  // 🧪 GATEWAY TESTE: Aprova automaticamente o pedido e dispara entrega + upsell sem gerar PIX real
+  if (cfg.payments?.testGatewayEnabled === true) {
+    const nowIso = new Date().toISOString();
+    const desc = `Plano ${finalProductName} (${plan.duration || "Acesso Imediato"})${hasBump ? " [+OrderBump]" : ""}`;
+    const { data: testPayment } = await supabaseAdmin
+      .from("payments")
+      .insert({
+        user_id: params.userId,
+        bot_id: params.botId,
+        lead_id: isUuid(params.leadId) ? params.leadId : null,
+        flow_id: flow?.id || null,
+        amount_cents: amountCents,
+        fee_cents: 0,
+        net_cents: amountCents,
+        currency: "BRL",
+        provider: "test_gateway",
+        status: "approved",
+        paid_at: nowIso,
+        description: desc,
+        product_name: finalProductName,
+        success_message: `${baseDelivery}${bumpDelivery}`,
+      } as never)
+      .select("id")
+      .maybeSingle();
+
+    await sendMessage(
+      params.token,
+      params.chatId,
+      `🧪 <b>[GATEWAY TESTE]</b> Pagamento de <b>R$ ${(amountCents / 100).toFixed(2).replace(".", ",")}</b> aprovado automaticamente!`,
+    );
+    if (testPayment?.id) {
+      await deliverForPayment(testPayment.id);
+    }
+    return;
+  }
+
   try {
     charge = await createPixCharge({
       userId: params.userId,
@@ -3268,13 +3304,46 @@ async function dispatchConfiguredUpsells(
   token: string,
   chatId: number,
   sc: Record<string, any>,
-  ctx?: { userId: string; botId: string; leadId?: string | null; flowId?: string | null; orderId: string },
+  ctx?: {
+    userId: string;
+    botId: string;
+    leadId?: string | null;
+    flowId?: string | null;
+    orderId: string;
+    paidDescription?: string | null;
+    paidProductName?: string | null;
+  },
 ) {
   const upsellCfg = sc?.["upsell"];
   if (!upsellCfg?.enabled || !Array.isArray(upsellCfg.sequences)) return;
 
-  for (let seqIdx = 0; seqIdx < upsellCfg.sequences.length; seqIdx++) {
-    const seq = upsellCfg.sequences[seqIdx];
+  const enabledSeqs = upsellCfg.sequences.filter((s: any) => Boolean(s?.enabled));
+  if (enabledSeqs.length === 0) return;
+
+  // Detecta se o pagamento recém-aprovado foi de algum Upsell para encadear para o próximo
+  const desc = `${ctx?.paidDescription || ""} ${ctx?.paidProductName || ""}`.toLowerCase();
+  let startIdx = 0;
+  for (let i = 0; i < enabledSeqs.length; i++) {
+    const s = enabledSeqs[i];
+    const matchedById = s?.id && desc.includes(String(s.id).toLowerCase());
+    const matchedByPlan =
+      Array.isArray(s?.plans) &&
+      s.plans.some((p: any) => p?.name?.trim() && desc.includes(p.name.trim().toLowerCase()));
+    if (matchedById || (desc.includes("upsell") && matchedByPlan)) {
+      // Se este Upsell foi configurado como Link Externo, encerra a cadeia aqui
+      if (s.deliveryType === "external") return;
+      startIdx = i + 1;
+      break;
+    }
+  }
+
+  // Envia apenas o próximo Upsell da cadeia (se houver)
+  const nextSeq = enabledSeqs[startIdx];
+  if (!nextSeq) return;
+  const targetSeqs = [nextSeq];
+
+  for (let seqIdx = 0; seqIdx < targetSeqs.length; seqIdx++) {
+    const seq = targetSeqs[seqIdx];
     if (!seq?.enabled) continue;
 
     // Se tem delay > 0 e temos contexto de agendamento, agenda na fila de upsell
@@ -3594,6 +3663,8 @@ export async function deliverForPayment(paymentId: string) {
         leadId: payment.lead_id,
         flowId: flow?.id ?? null,
         orderId: payment.id,
+        paidDescription: payment.description,
+        paidProductName: payment.product_name,
       });
     }
     await markLeadConverted();
@@ -3749,6 +3820,40 @@ export async function sendOfferCharge(args: {
     .eq("user_id", args.userId)
     .maybeSingle();
   if (!offer || !offer.is_active) return;
+
+  const { cfg: offerCfg } = await getCachedBotConfig(args.botId, args.userId);
+  if (offerCfg.payments?.testGatewayEnabled === true) {
+    const nowIso = new Date().toISOString();
+    const { data: testPayment } = await supabaseAdmin
+      .from("payments")
+      .insert({
+        user_id: args.userId,
+        bot_id: args.botId,
+        lead_id: isUuid(args.leadId) ? args.leadId : null,
+        flow_id: offer.flow_id,
+        amount_cents: offer.amount_cents,
+        fee_cents: 0,
+        net_cents: offer.amount_cents,
+        currency: "BRL",
+        provider: "test_gateway",
+        status: "approved",
+        paid_at: nowIso,
+        description: offer.pitch ?? offer.description ?? offer.name,
+        product_name: offer.name,
+      } as never)
+      .select("id")
+      .maybeSingle();
+
+    await sendMessage(
+      args.token,
+      args.chatId,
+      `🧪 <b>[GATEWAY TESTE]</b> Oferta <b>${offer.name}</b> aprovada automaticamente!`,
+    );
+    if (testPayment?.id) {
+      await deliverForPayment(testPayment.id);
+    }
+    return;
+  }
 
   const { createPixCharge } = await import("@/lib/finance.server");
   try {
