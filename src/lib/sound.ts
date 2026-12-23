@@ -248,7 +248,9 @@ export function triggerSaleNotification(params: {
 
   playCashRegisterSound().catch(() => undefined);
 
-  if (params.skipOsNotification) return true;
+  // A notificação visual (push) já é enviada pelo servidor respeitando Configurações -> Notificações de Venda.
+  // Evita notificação duplicada no celular/navegador mantendo apenas o som de caixa registradora no app.
+  return true;
 
   const isRawTitle = /^(⏳|💸|🛒)/.test(params.amountFormatted.trim());
   const isApproved = params.type === "approved";
