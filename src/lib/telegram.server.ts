@@ -3454,12 +3454,19 @@ async function dispatchConfiguredUpsells(
 
     if (seqMedia.length > 1 && seq.mediaMode === "showcase") {
       const first = seqMedia[0];
-      const target = resolveMediaTarget(first);
+      const primaryTarget = resolveMediaTarget(first, ctx?.botId);
+      const candidateTargets = [
+        primaryTarget,
+        typeof first?.url === "string" && first.url && first.url !== primaryTarget && !first.url.startsWith("local_")
+          ? first.url
+          : "",
+      ].filter(Boolean);
       const vitrineRow = buildVitrineRow("u", seqIdx, 0, seqMedia.length);
       const vitrineMarkup = { inline_keyboard: [vitrineRow, ...rows] };
-      if (target) {
-        const isVideo = first?.kind === "video" || first?.type === "video";
-        const canCaption = upsellText.length <= 1024;
+      const isVideo = first?.kind === "video" || first?.type === "video";
+      const canCaption = upsellText.length <= 1024;
+      let sentOk = false;
+      for (const target of candidateTargets) {
         const sent = isVideo
           ? await sendVideo(
               token,
@@ -3475,33 +3482,56 @@ async function dispatchConfiguredUpsells(
               canCaption ? upsellText : undefined,
               canCaption ? vitrineMarkup : { inline_keyboard: [vitrineRow] },
             ).catch(() => ({ ok: false }));
-        if (sent?.ok && canCaption) continue;
+        if (sent?.ok) {
+          sentOk = true;
+          break;
+        }
       }
+      if (sentOk && canCaption) continue;
     } else if (seqMedia.length === 1) {
       const m = seqMedia[0];
-      const target = resolveMediaTarget(m);
-      if (target) {
+      const primaryTarget = resolveMediaTarget(m, ctx?.botId);
+      const candidateTargets = [
+        primaryTarget,
+        typeof m?.url === "string" && m.url && m.url !== primaryTarget && !m.url.startsWith("local_") ? m.url : "",
+      ].filter(Boolean);
+      if (candidateTargets.length > 0) {
         const isVideo = m?.kind === "video" || m?.type === "video";
         const canCaption = upsellText.length <= 1024;
-        const sent = isVideo
-          ? await sendVideo(
-              token,
-              chatId,
-              target,
-              canCaption ? upsellText : undefined,
-              canCaption ? upsellMarkup : undefined,
-            ).catch(() => ({ ok: false }))
-          : await sendPhoto(
-              token,
-              chatId,
-              target,
-              canCaption ? upsellText : undefined,
-              canCaption ? upsellMarkup : undefined,
-            ).catch(() => ({ ok: false }));
-
-        if (!sent?.ok || !canCaption) {
-          await sendMessage(token, chatId, upsellText, upsellMarkup).catch(() => undefined);
+        let sentWithCaption = false;
+        let sentMediaOnly = false;
+        for (const target of candidateTargets) {
+          const sent = isVideo
+            ? await sendVideo(
+                token,
+                chatId,
+                target,
+                canCaption ? upsellText : undefined,
+                canCaption ? upsellMarkup : undefined,
+              ).catch(() => ({ ok: false }))
+            : await sendPhoto(
+                token,
+                chatId,
+                target,
+                canCaption ? upsellText : undefined,
+                canCaption ? upsellMarkup : undefined,
+              ).catch(() => ({ ok: false }));
+          if (sent?.ok) {
+            if (canCaption) sentWithCaption = true;
+            else sentMediaOnly = true;
+            break;
+          }
         }
+        if (sentWithCaption) continue;
+        if (!sentMediaOnly && canCaption) {
+          for (const target of candidateTargets) {
+            const mediaOnly = isVideo
+              ? await sendVideo(token, chatId, target).catch(() => ({ ok: false }))
+              : await sendPhoto(token, chatId, target).catch(() => ({ ok: false }));
+            if (mediaOnly?.ok) break;
+          }
+        }
+        await sendMessage(token, chatId, upsellText, upsellMarkup).catch(() => undefined);
         continue;
       }
     } else if (seqMedia.length > 1) {
@@ -3513,6 +3543,7 @@ async function dispatchConfiguredUpsells(
           kind: (m?.kind || m?.type || "image") as "image" | "video" | "audio",
         })),
         seq.mediaMode === "grouped" ? "grouped" : "separated",
+        ctx?.botId,
       ).catch(() => undefined);
     }
 
