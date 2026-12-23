@@ -312,6 +312,34 @@ function FinancePage() {
               onCheckedChange={(checked) => void toggleTestGateway(checked)}
             />
           </div>
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="h-9 border-amber-500/30 text-amber-300 hover:bg-amber-500/15 text-xs"
+            onClick={async () => {
+              const { data: userData } = await supabase.auth.getUser();
+              const uid = userData.user?.id;
+              if (!uid) return;
+              const { error } = await supabase
+                .from("payments")
+                .delete()
+                .eq("user_id", uid)
+                .eq("provider", "test_gateway");
+              if (error) {
+                toast.error(error.message);
+                return;
+              }
+              await Promise.all([
+                qc.invalidateQueries({ queryKey: ["finance"] }),
+                qc.invalidateQueries({ queryKey: ["dashboard"] }),
+                qc.invalidateQueries({ queryKey: ["flows-overview"] }),
+              ]);
+              toast.success("Pedidos do Gateway Teste removidos!");
+            }}
+          >
+            Limpar testes
+          </Button>
         </div>
       </div>
 

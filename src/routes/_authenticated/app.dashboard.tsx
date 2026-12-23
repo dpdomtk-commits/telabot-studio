@@ -61,8 +61,9 @@ export function Dashboard() {
       const [payments, leads, allLogs, bots] = await Promise.all([
         supabase
           .from("payments")
-          .select("id,bot_id,lead_id,amount_cents,net_cents,currency,status,created_at,product_name,description,leads(name,telegram_username)")
+          .select("id,bot_id,lead_id,amount_cents,net_cents,currency,status,provider,created_at,product_name,description,leads(name,telegram_username)")
           .eq("user_id", uid)
+          .neq("provider", "test_gateway")
           .order("created_at", { ascending: false })
           .limit(500),
         supabase
