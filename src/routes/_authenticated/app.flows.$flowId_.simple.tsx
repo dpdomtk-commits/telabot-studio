@@ -2692,6 +2692,16 @@ export function AdvancedFlowEditorPage() {
                                   }}
                                 />
                               ) : null}
+                              <ButtonColorSelect
+                                label="Cor dos Botões deste Upsell"
+                                value={(seq as any).buttonColor ?? "green"}
+                                onChange={(color) => {
+                                  const updated = config.upsell.sequences.map((s) =>
+                                    s.id === seq.id ? ({ ...s, buttonColor: color } as any) : s,
+                                  );
+                                  setConfig({ ...config, upsell: { ...config.upsell, sequences: updated } });
+                                }}
+                              />
                             </div>
                           </div>
                         </div>

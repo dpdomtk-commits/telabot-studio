@@ -2079,10 +2079,12 @@ export async function maybeSendOrderBumpBeforeCharge(params: {
     ? `ob_intl_decline:${params.planId}:${params.currency}`
     : `ob_decline:${params.planId}`;
 
+  const acceptStyle = telegramButtonStyle((ob as any).acceptButtonColor);
+  const refuseStyle = telegramButtonStyle((ob as any).refuseButtonColor);
   const markup = {
     inline_keyboard: [
-      [{ text: acceptLabel, callback_data: acceptCb }],
-      [{ text: refuseLabel, callback_data: refuseCb }],
+      [{ text: acceptLabel, callback_data: acceptCb, ...(acceptStyle ? { style: acceptStyle } : {}) }],
+      [{ text: refuseLabel, callback_data: refuseCb, ...(refuseStyle ? { style: refuseStyle } : {}) }],
     ],
   };
 
@@ -3472,11 +3474,14 @@ async function dispatchConfiguredUpsells(
       })
       .sort((a: { sortPrice: number }, b: { sortPrice: number }) => a.sortPrice - b.sortPrice);
 
+    const upBtnStyle = telegramButtonStyle((seq as any).buttonColor);
+    const upRefuseStyle = telegramButtonStyle((seq as any).refuseButtonColor);
     for (const upBtn of preparedUpsells) {
       rows.push([
         {
           text: upBtn.text,
           callback_data: upBtn.callback_data,
+          ...(upBtnStyle ? { style: upBtnStyle } : {}),
         },
       ]);
     }
@@ -3487,6 +3492,7 @@ async function dispatchConfiguredUpsells(
         {
           text: isEn ? refuseTxtEn || (await translateToEnglish(refuseTxtPt)) : refuseTxtPt,
           callback_data: "decline_upsell",
+          ...(upRefuseStyle ? { style: upRefuseStyle } : {}),
         },
       ]);
     }
@@ -3500,6 +3506,15 @@ async function dispatchConfiguredUpsells(
           : "🔥 Exclusive VIP post-purchase offer unlocked for you:")
       : rawUpsellText;
     const seqMedia = (Array.isArray(seq.media) ? seq.media : []).filter((m: any) => Boolean(m?.fileId || m?.url));
+    const isTestGw = sc?.["payments"]?.testGatewayEnabled === true;
+
+    if (isTestGw && seqMedia.length === 0) {
+      await sendMessage(
+        token,
+        chatId,
+        `🧪 [DEBUG MÍDIA UPSELL] Nenhuma mídia encontrada nesta sequência (${seq.title || seq.id}). Verifique se a imagem aparece no card do Upsell e clique em Salvar alterações.`,
+      ).catch(() => undefined);
+    }
 
     if (seqMedia.length > 1 && seq.mediaMode === "showcase") {
       const first = seqMedia[0];
@@ -3573,11 +3588,23 @@ async function dispatchConfiguredUpsells(
         }
         if (sentWithCaption) continue;
         if (!sentMediaOnly && canCaption) {
+          let lastErr = "";
           for (const target of candidateTargets) {
             const mediaOnly = isVideo
-              ? await sendVideo(token, chatId, target).catch(() => ({ ok: false }))
-              : await sendPhoto(token, chatId, target).catch(() => ({ ok: false }));
-            if (mediaOnly?.ok) break;
+              ? await sendVideo(token, chatId, target).catch((e) => ({ ok: false, error: String(e) }))
+              : await sendPhoto(token, chatId, target).catch((e) => ({ ok: false, error: String(e) }));
+            if (mediaOnly?.ok) {
+              lastErr = "";
+              break;
+            }
+            lastErr = (mediaOnly as any)?.error || "erro desconhecido";
+          }
+          if (isTestGw && lastErr) {
+            await sendMessage(
+              token,
+              chatId,
+              `🧪 [DEBUG MÍDIA UPSELL] Falha ao enviar mídia (${m?.kind || "image"}): ${lastErr}`,
+            ).catch(() => undefined);
           }
         }
         await sendMessage(token, chatId, upsellText, upsellMarkup).catch(() => undefined);
