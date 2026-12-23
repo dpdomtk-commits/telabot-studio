@@ -312,7 +312,7 @@ function formatCallbackActionLabel(data: string): string {
   if (data.startsWith("ob_accept:") || data.startsWith("ob_intl_accept:")) return "🎁 Aceitou Order Bump";
   if (data.startsWith("ob_decline:") || data.startsWith("ob_intl_decline:")) return "➡️ Continuou sem Order Bump";
   if (data.startsWith("upsell_pay:")) return "🚀 Clicou na oferta de Upsell";
-  if (data.startsWith("copy_pix:")) return "📋 Clicou em: Copiar Código PIX";
+  if (data.startsWith("copy_pix:")) return "📋 Copiou o código PIX";
   if (data.startsWith("check_payment:")) return "✅ Clicou em: Já Paguei";
   if (data.startsWith("downsell_pay:")) return "🔥 Clicou na oferta de Downsell";
   if (data.startsWith("rmk_pix:")) return "🎁 Clicou na oferta promocional";
