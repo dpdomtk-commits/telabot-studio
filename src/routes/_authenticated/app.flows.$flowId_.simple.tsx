@@ -2484,7 +2484,18 @@ export function AdvancedFlowEditorPage() {
                                         <div>
                                           <p className="font-semibold">{fp.name}</p>
                                           <p className="text-[11px] text-zinc-400">
-                                            R$ {finalPrice.toFixed(2).replace(".", ",")}
+                                            {finalPrice < orig ? (
+                                              <>
+                                                <span className="line-through text-zinc-500 mr-1.5">
+                                                  R$ {orig.toFixed(2).replace(".", ",")}
+                                                </span>
+                                                <span className="text-emerald-400 font-semibold">
+                                                  R$ {finalPrice.toFixed(2).replace(".", ",")}
+                                                </span>
+                                              </>
+                                            ) : (
+                                              <>R$ {orig.toFixed(2).replace(".", ",")}</>
+                                            )}
                                           </p>
                                         </div>
                                         {isAttached ? (
@@ -3202,7 +3213,18 @@ export function AdvancedFlowEditorPage() {
                                           <div>
                                             <p className="font-semibold">{fp.name}</p>
                                             <p className="text-[11px] text-zinc-400">
-                                              R$ {finalPrice.toFixed(2).replace(".", ",")}
+                                              {finalPrice < orig ? (
+                                                <>
+                                                  <span className="line-through text-zinc-500 mr-1.5">
+                                                    R$ {orig.toFixed(2).replace(".", ",")}
+                                                  </span>
+                                                  <span className="text-emerald-400 font-semibold">
+                                                    R$ {finalPrice.toFixed(2).replace(".", ",")}
+                                                  </span>
+                                                </>
+                                              ) : (
+                                                <>R$ {orig.toFixed(2).replace(".", ",")}</>
+                                              )}
                                             </p>
                                           </div>
                                           {isAttached ? (
@@ -3240,10 +3262,13 @@ export function AdvancedFlowEditorPage() {
                                         </div>
                                         <div>
                                           <Label className="text-[10px] text-zinc-400">Duração</Label>
-                                          <Input
-                                            className="h-8 text-xs bg-[#121218] border-white/10 text-white"
-                                            value={dsPlan.duration || ""}
-                                            placeholder="Vitalício"
+                                          <select
+                                            className="w-full h-8 rounded-md text-xs bg-[#121218] border border-white/10 text-white px-2"
+                                            value={
+                                              DURATION_PRESETS.includes((dsPlan.duration || "Vitalício") as any)
+                                                ? dsPlan.duration || "Vitalício"
+                                                : "Vitalício"
+                                            }
                                             onChange={(e) => {
                                               const currentPlans = (seq.plans ?? []).map((p, i) =>
                                                 i === dsIdx ? { ...p, duration: e.target.value } : p,
@@ -3254,7 +3279,13 @@ export function AdvancedFlowEditorPage() {
                                                 ),
                                               );
                                             }}
-                                          />
+                                          >
+                                            {DURATION_PRESETS.map((dur) => (
+                                              <option key={dur} value={dur}>
+                                                {dur}
+                                              </option>
+                                            ))}
+                                          </select>
                                         </div>
                                         <div>
                                           <Label className="text-[10px] text-zinc-400">Preço Original (R$)</Label>
