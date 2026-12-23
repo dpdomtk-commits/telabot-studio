@@ -41,7 +41,7 @@ function SettingsPage() {
   const [savingPassword, setSavingPassword] = useState(false);
   const [notifMode, setNotifMode] = useState<"full" | "compact">("compact");
   const [notifEmoji, setNotifEmoji] = useState<string>("");
-  const [notifGenerated, setNotifGenerated] = useState<boolean>(false);
+  const [notifGenerated, setNotifGenerated] = useState<boolean>(true);
   const [savingNotif, setSavingNotif] = useState(false);
 
   const { data: profile } = useQuery({
@@ -61,7 +61,7 @@ function SettingsPage() {
         authEmail: userData.user.email ?? "",
         notifMode: meta.notif_mode === "full" ? ("full" as const) : ("compact" as const),
         notifEmoji: typeof meta.notif_emoji === "string" ? meta.notif_emoji : "",
-        notifGenerated: meta.notif_generated === true,
+        notifGenerated: meta.notif_generated !== false,
       };
     },
   });
@@ -230,7 +230,7 @@ function SettingsPage() {
           <div>
             <p className="text-xs font-bold">Notificar PIX Gerados (Pendentes)</p>
             <p className="text-[11px] text-muted-foreground">
-              Desative para receber no celular apenas vendas aprovadas (sem alertas de PIX gerado).
+              Desligue para receber no celular apenas vendas aprovadas (sem alertas de PIX gerado).
             </p>
           </div>
           <Switch checked={notifGenerated} onCheckedChange={setNotifGenerated} />

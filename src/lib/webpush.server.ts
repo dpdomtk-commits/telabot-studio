@@ -200,7 +200,7 @@ export async function loadNotifPrefsForUser(userId: string): Promise<UserNotifPr
   const cached = notifPrefsCache.get(userId);
   if (cached && cached.expiresAt > Date.now()) return cached.prefs;
 
-  const fallback: UserNotifPrefs = { notif_mode: "compact", notif_emoji: "", notif_generated: false };
+  const fallback: UserNotifPrefs = { notif_mode: "compact", notif_emoji: "", notif_generated: true };
   try {
     const { supabaseAdmin } = await import("@/integrations/supabase/client.server");
     const { data: prefRow } = await supabaseAdmin
@@ -216,7 +216,7 @@ export async function loadNotifPrefsForUser(userId: string): Promise<UserNotifPr
       const prefs: UserNotifPrefs = {
         notif_mode: meta.notif_mode === "full" ? "full" : "compact",
         notif_emoji: typeof meta.notif_emoji === "string" ? meta.notif_emoji.trim() : "",
-        notif_generated: meta.notif_generated === true,
+        notif_generated: meta.notif_generated !== false,
       };
       notifPrefsCache.set(userId, { prefs, expiresAt: Date.now() + 60_000 });
       return prefs;

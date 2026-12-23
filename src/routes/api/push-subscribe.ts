@@ -56,7 +56,7 @@ export const Route = createFileRoute("/api/push-subscribe")({
             await saveNotifPrefsForUser(authUserId, {
               notif_mode: body.notif_mode === "full" ? "full" : "compact",
               notif_emoji: typeof body.notif_emoji === "string" ? body.notif_emoji : "",
-              notif_generated: body.notif_generated === true,
+              notif_generated: body.notif_generated !== false,
             });
             return Response.json({ ok: true });
           }
