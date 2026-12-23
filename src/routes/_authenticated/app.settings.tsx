@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useState } from "react";
 import { z } from "zod";
 import { toast } from "sonner";
-import { CreditCard, ExternalLink } from "lucide-react";
+import { CreditCard, ExternalLink, Bell } from "lucide-react";
 import { supabase } from "@/integrations/supabase/client";
 import { PageHeader } from "@/components/app/PageHeader";
 import { Button } from "@/components/ui/button";
@@ -38,6 +38,9 @@ function SettingsPage() {
   const [savingProfile, setSavingProfile] = useState(false);
   const [savingEmail, setSavingEmail] = useState(false);
   const [savingPassword, setSavingPassword] = useState(false);
+  const [notifMode, setNotifMode] = useState<"full" | "compact">("full");
+  const [notifEmoji, setNotifEmoji] = useState<string>("💸");
+  const [savingNotif, setSavingNotif] = useState(false);
 
   const { data: profile } = useQuery({
     queryKey: ["profile"],
@@ -50,7 +53,13 @@ function SettingsPage() {
         .eq("id", userData.user.id)
         .maybeSingle();
       if (error) throw error;
-      return { ...data, authEmail: userData.user.email ?? "" };
+      const meta = (userData.user.user_metadata ?? {}) as Record<string, unknown>;
+      return {
+        ...data,
+        authEmail: userData.user.email ?? "",
+        notifMode: meta.notif_mode === "compact" ? ("compact" as const) : ("full" as const),
+        notifEmoji: typeof meta.notif_emoji === "string" && meta.notif_emoji ? meta.notif_emoji : "💸",
+      };
     },
   });
 
@@ -59,7 +68,24 @@ function SettingsPage() {
     setFullName(profile.full_name ?? "");
     setAvatarUrl(profile.avatar_url ?? "");
     setEmail(profile.authEmail);
+    setNotifMode(profile.notifMode);
+    setNotifEmoji(profile.notifEmoji);
   }, [profile]);
+
+  async function saveNotifSettings(e: React.FormEvent): Promise<void> {
+    e.preventDefault();
+    setSavingNotif(true);
+    const { error } = await supabase.auth.updateUser({
+      data: { notif_mode: notifMode, notif_emoji: notifEmoji },
+    });
+    setSavingNotif(false);
+    if (error) {
+      toast.error(error.message);
+      return;
+    }
+    toast.success("Preferências de notificação salvas!");
+    qc.invalidateQueries({ queryKey: ["profile"] });
+  }
 
   async function saveProfile(e: React.FormEvent): Promise<void> {
     e.preventDefault();
@@ -132,6 +158,87 @@ function SettingsPage() {
         </div>
         <Button type="submit" disabled={savingProfile}>
           Salvar perfil
+        </Button>
+      </form>
+
+      <Separator className="my-6" />
+
+      <form onSubmit={saveNotifSettings} className="panel space-y-4 p-5">
+        <div className="flex items-center gap-2">
+          <Bell className="size-4 text-primary" />
+          <h2 className="font-display text-base font-bold">Notificações de Venda</h2>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Escolha se deseja ver todos os detalhes da venda ou apenas um alerta discreto com o valor e emoji.
+        </p>
+
+        <div className="grid gap-3 sm:grid-cols-2">
+          <button
+            type="button"
+            onClick={() => setNotifMode("full")}
+            className={`rounded-xl border p-3.5 text-left transition ${
+              notifMode === "full"
+                ? "border-primary bg-primary/10"
+                : "border-border bg-background/40 hover:border-border/80"
+            }`}
+          >
+            <p className="text-xs font-bold">Informações Completas</p>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Mostra cliente, produto, valor bruto/líquido e taxa.
+            </p>
+          </button>
+          <button
+            type="button"
+            onClick={() => setNotifMode("compact")}
+            className={`rounded-xl border p-3.5 text-left transition ${
+              notifMode === "compact"
+                ? "border-primary bg-primary/10"
+                : "border-border bg-background/40 hover:border-border/80"
+            }`}
+          >
+            <p className="text-xs font-bold">Apenas Venda Aprovada + Valor</p>
+            <p className="mt-1 text-[11px] text-muted-foreground">
+              Alerta discreto mostrando somente &quot;Venda Aprovada&quot; e o valor com emoji.
+            </p>
+          </button>
+        </div>
+
+        <div className="space-y-1.5">
+          <Label className="text-xs">Emoji da Notificação</Label>
+          <div className="flex flex-wrap items-center gap-1.5">
+            {["💸", "💰", "🤑", "🔥", "💎", "🚀", "✅", "⚡"].map((em) => (
+              <button
+                key={em}
+                type="button"
+                onClick={() => setNotifEmoji(em)}
+                className={`size-8 rounded-lg border text-sm flex items-center justify-center transition ${
+                  notifEmoji === em
+                    ? "border-primary bg-primary/20 scale-105"
+                    : "border-border bg-background/40 hover:bg-background/70"
+                }`}
+              >
+                {em}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        <div className="rounded-xl border border-border/70 bg-background/50 p-3 text-xs space-y-0.5">
+          <p className="text-[10px] uppercase tracking-wider text-muted-foreground">Prévia da notificação</p>
+          <p className="font-bold">
+            {notifMode === "compact"
+              ? `${notifEmoji} Venda Aprovada!`
+              : `${notifEmoji} Venda Aprovada (PIX) de João!`}
+          </p>
+          <p className="text-muted-foreground">
+            {notifMode === "compact"
+              ? `${notifEmoji} R$ 29,90`
+              : "R$ 26,94 líquidos na sua carteira (bruto R$ 29,90, já com desconto de 9,9%) · VITALÍCIO"}
+          </p>
+        </div>
+
+        <Button type="submit" disabled={savingNotif}>
+          Salvar notificações
         </Button>
       </form>
 

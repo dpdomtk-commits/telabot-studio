@@ -500,15 +500,30 @@ export async function approvePayment(paymentId: string, ip?: string | null) {
       ? `Venda Aprovada (${origCurrency}) por ${leadName} · ${origFormatted} → Líquido R$ ${netBrlFormatted} (já com -9,9%) — ${productLabel}`
       : `PIX Aprovado por ${leadName} · Líquido R$ ${netBrlFormatted} (bruto R$ ${grossBrlFormatted} · -9,9%) — ${productLabel}`;
 
+  let notifMode: "full" | "compact" = "full";
+  let notifEmoji = "💸";
+  try {
+    const { data: userRes } = await supabaseAdmin.auth.admin.getUserById(payment.user_id);
+    const meta = (userRes?.user?.user_metadata ?? {}) as Record<string, unknown>;
+    if (meta.notif_mode === "compact") notifMode = "compact";
+    if (typeof meta.notif_emoji === "string" && meta.notif_emoji.trim()) {
+      notifEmoji = meta.notif_emoji.trim();
+    }
+  } catch {}
+
   const notifTitle =
-    origCurrency !== "BRL"
-      ? `💸 Venda Aprovada (${origCurrency}) de ${leadName}!`
-      : `💸 Venda Aprovada (PIX) de ${leadName}!`;
+    notifMode === "compact"
+      ? `${notifEmoji} Venda Aprovada!`
+      : origCurrency !== "BRL"
+        ? `${notifEmoji} Venda Aprovada (${origCurrency}) de ${leadName}!`
+        : `${notifEmoji} Venda Aprovada (PIX) de ${leadName}!`;
 
   const notifBody =
-    origCurrency !== "BRL"
-      ? `${origFormatted} convertido → R$ ${netBrlFormatted} líquidos na sua carteira (já com desconto de 9,9%) · ${productLabel}`
-      : `R$ ${netBrlFormatted} líquidos na sua carteira (bruto R$ ${grossBrlFormatted}, já com desconto de 9,9%) · ${productLabel}`;
+    notifMode === "compact"
+      ? `${notifEmoji} ${origCurrency !== "BRL" ? origFormatted : `R$ ${grossBrlFormatted}`}`
+      : origCurrency !== "BRL"
+        ? `${origFormatted} convertido → R$ ${netBrlFormatted} líquidos na sua carteira (já com desconto de 9,9%) · ${productLabel}`
+        : `R$ ${netBrlFormatted} líquidos na sua carteira (bruto R$ ${grossBrlFormatted}, já com desconto de 9,9%) · ${productLabel}`;
 
   await logActivity(payment.user_id, "pagamento", logMessage, payment.id, {
     ip: ip ?? null,
