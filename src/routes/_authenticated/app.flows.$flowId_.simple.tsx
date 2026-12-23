@@ -1175,7 +1175,7 @@ export function AdvancedFlowEditorPage() {
                               key={p.id}
                               className="w-full py-2 rounded-xl bg-[#2481cc] hover:bg-[#2072b4] text-white text-center font-bold text-xs shadow cursor-pointer transition truncate px-2"
                             >
-                              {p.buttonText?.trim() || `${p.emoji || "💎"} ${p.name} por R$ ${Number(p.price || 0).toFixed(2).replace(".", ",")}`}
+                              {p.buttonText?.trim() || `${p.emoji ? `${p.emoji} ` : ""}${p.name} por R$ ${Number(p.price || 0).toFixed(2).replace(".", ",")}`}
                             </div>
                           ))}
                         </div>
@@ -1246,9 +1246,10 @@ export function AdvancedFlowEditorPage() {
                       minimumFractionDigits: 2,
                       maximumFractionDigits: 2,
                     });
-                    const emoji = plan.emoji || (idx === 0 ? "🎗️" : idx === 1 ? "💎" : "👑");
+                    const emoji = plan.emoji !== undefined ? plan.emoji : (idx === 0 ? "🎗️" : idx === 1 ? "💎" : "👑");
                     const previewText =
-                      plan.buttonText?.trim() || `${emoji} ${plan.name} ${emoji} por R$ ${priceFormatted}`;
+                      plan.buttonText?.trim() ||
+                      (emoji ? `${emoji} ${plan.name} ${emoji} por R$ ${priceFormatted}` : `${plan.name} por R$ ${priceFormatted}`);
 
                     return (
                       <div
@@ -1442,14 +1443,31 @@ export function AdvancedFlowEditorPage() {
 
                           <div>
                             <Label className="text-xs text-zinc-400">Emoji do Botão</Label>
-                            <div className="flex items-center gap-1.5 mt-1">
+                            <div className="flex flex-wrap items-center gap-1.5 mt-1">
+                              <button
+                                type="button"
+                                title="Sem emoji"
+                                onClick={() => {
+                                  const updated = config.plans.items.map((p) =>
+                                    p.id === plan.id ? { ...p, emoji: "" } : p
+                                  );
+                                  setConfig({ ...config, plans: { ...config.plans, items: updated } });
+                                }}
+                                className={`h-7 px-2 text-[10px] font-bold flex items-center justify-center rounded-lg border transition ${
+                                  plan.emoji === ""
+                                    ? "bg-red-500/25 border-red-400 text-red-200"
+                                    : "bg-white/5 border-white/10 text-zinc-400 hover:bg-white/10 hover:text-white"
+                                }`}
+                              >
+                                Sem
+                              </button>
                               {["🎗️", "💎", "👑", "🎁", "🔒", "🔥", "⚡"].map((em) => (
                                 <button
                                   key={em}
                                   type="button"
                                   onClick={() => {
                                     const updated = config.plans.items.map((p) =>
-                                      p.id === plan.id ? { ...p, emoji: em } : p
+                                      p.id === plan.id ? { ...p, emoji: p.emoji === em ? "" : em } : p
                                     );
                                     setConfig({ ...config, plans: { ...config.plans, items: updated } });
                                   }}
@@ -1763,9 +1781,10 @@ export function AdvancedFlowEditorPage() {
                               minimumFractionDigits: 2,
                               maximumFractionDigits: 2,
                             });
-                            const emoji = plan.emoji || (idx === 0 ? "🎗️" : idx === 1 ? "💎" : "👑");
+                            const emoji = plan.emoji !== undefined ? plan.emoji : (idx === 0 ? "🎗️" : idx === 1 ? "💎" : "👑");
                             const label =
-                              plan.buttonText?.trim() || `${emoji} ${plan.name} ${emoji} por R$ ${priceFormatted}`;
+                              plan.buttonText?.trim() ||
+                              (emoji ? `${emoji} ${plan.name} ${emoji} por R$ ${priceFormatted}` : `${plan.name} por R$ ${priceFormatted}`);
 
                             const colorClasses =
                               plan.buttonColor === "green"
@@ -1798,12 +1817,14 @@ export function AdvancedFlowEditorPage() {
                                 ? plan.priceEur
                                 : plan.priceGbp;
                             const conv = formatCurrencyPrice(plan.price, previewCurrency, customPrice);
-                            const emoji = plan.emoji || (idx === 0 ? "🎗️" : idx === 1 ? "💎" : "👑");
+                            const emoji = plan.emoji !== undefined ? plan.emoji : (idx === 0 ? "🎗️" : idx === 1 ? "💎" : "👑");
                             const rawBtn = plan.buttonText?.trim();
                             const label =
                               rawBtn && !rawBtn.includes("R$")
                                 ? rawBtn.replace(/\{nome\}/gi, plan.name).replace(/\{preco\}/gi, conv.formatted)
-                                : `${emoji} ${plan.name} ${emoji} — ${conv.formatted}`;
+                                : emoji
+                                  ? `${emoji} ${plan.name} ${emoji} — ${conv.formatted}`
+                                  : `${plan.name} — ${conv.formatted}`;
 
                             const colorClasses =
                               plan.buttonColor === "green"
