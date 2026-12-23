@@ -68,9 +68,10 @@ function AppLayout() {
       const { data: paidRows } = uid
         ? await supabase
             .from("payments")
-            .select("amount_cents")
+            .select("amount_cents, provider")
             .eq("user_id", uid)
             .eq("status", "approved")
+            .or("provider.is.null,provider.neq.test_gateway")
             .limit(1000)
         : { data: [] };
       const approvedCents = (paidRows ?? []).reduce((s, p) => s + (p.amount_cents || 0), 0);
@@ -184,8 +185,9 @@ function AppLayout() {
         const [{ data: rows }, { data: notifRows }] = await Promise.all([
           supabase
             .from("payments")
-            .select("id,user_id,status,amount_cents,net_cents,currency,product_name,description,created_at")
+            .select("id,user_id,status,provider,amount_cents,net_cents,currency,product_name,description,created_at")
             .eq("user_id", currentUid)
+            .or("provider.is.null,provider.neq.test_gateway")
             .order("created_at", { ascending: false })
             .limit(15),
           supabase

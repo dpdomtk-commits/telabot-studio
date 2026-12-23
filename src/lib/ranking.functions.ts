@@ -75,8 +75,9 @@ export const getGlobalRanking = createServerFn({ method: "GET" })
     // 1. Busca todos os pagamentos aprovados da plataforma inteira
     const { data: approvedPayments, error: payError } = await supabaseAdmin
       .from("payments")
-      .select("user_id, amount_cents")
-      .eq("status", "approved");
+      .select("user_id, amount_cents, provider")
+      .eq("status", "approved")
+      .or("provider.is.null,provider.neq.test_gateway");
 
     if (payError) {
       console.error("[getGlobalRanking] Erro ao buscar pagamentos:", payError);
