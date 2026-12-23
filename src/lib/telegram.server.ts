@@ -62,8 +62,10 @@ export function primeBotDbCache(bot: {
   return item;
 }
 
-// Cache em memória de fluxo e configurações ativas do bot (TTL 30min com invalidação imediata ao salvar)
-const BOT_CONFIG_TTL_MS = 1_800_000;
+// Cache em memória de fluxo e configurações ativas do bot (TTL 15s + revalidação em segundo plano;
+// invalidação imediata ao salvar). TTL curto garante que todas as instâncias da Vercel
+// enxerguem a mesma configuração (CTA, planos, etc.) pouco depois de salvar.
+const BOT_CONFIG_TTL_MS = 15_000;
 interface BotConfigCacheEntry {
   flow: any;
   cfg: any;
@@ -129,29 +131,36 @@ async function fetchBotConfigEntry(
   const task = (async () => {
     const { normalizeAdvancedConfig } = await import("@/lib/flow-advanced");
 
-    // Se temos snapshot auto-contido na URL do webhook, retorna em 0ms (sem esperar DB)
-    // e atualiza o cache com o banco em segundo plano!
-    if (fallbackSnapshot) {
-      const cfg = normalizeAdvancedConfig(fallbackSnapshot as any);
-      const entry: BotConfigCacheEntry = {
-        flow: { id: botId, is_active: true, simple_config: cfg },
-        cfg,
-        expiresAt: Date.now() + 30_000,
+    // Banco SEMPRE é a fonte da verdade. O snapshot da URL do webhook só entra como
+    // plano B se o banco demorar mais de 700ms (cold start), com TTL curto e revalidação.
+    const dbPromise = resolveBotFlow(botId, userId);
+    const flow = fallbackSnapshot
+      ? await Promise.race([
+          dbPromise.catch(() => null),
+          new Promise<null>((resolve) => setTimeout(() => resolve(null), 700)),
+        ])
+      : await dbPromise;
+    const hasDbConfig = Boolean(flow?.simple_config && typeof flow.simple_config === "object");
+
+    if (!hasDbConfig && fallbackSnapshot) {
+      const snapCfg = normalizeAdvancedConfig(fallbackSnapshot as any);
+      const snapEntry: BotConfigCacheEntry = {
+        flow: { id: botId, is_active: true, simple_config: snapCfg },
+        cfg: snapCfg,
+        expiresAt: Date.now() + 3_000,
         refreshing: true,
       };
-      botConfigCache.set(botId, entry);
-      void resolveBotFlow(botId, userId)
+      botConfigCache.set(botId, snapEntry);
+      void dbPromise
         .then((freshFlow) => {
           if (freshFlow?.simple_config && typeof freshFlow.simple_config === "object") {
             setCachedBotConfig(botId, freshFlow, normalizeAdvancedConfig(freshFlow.simple_config as any));
           }
         })
         .catch(() => undefined);
-      return entry;
+      return snapEntry;
     }
 
-    const flow = await resolveBotFlow(botId, userId);
-    const hasDbConfig = Boolean(flow?.simple_config && typeof flow.simple_config === "object");
     const cfg = normalizeAdvancedConfig((hasDbConfig ? flow!.simple_config : null) as any);
     const ttl = hasDbConfig ? BOT_CONFIG_TTL_MS : 1_000;
     const entry: BotConfigCacheEntry = {
@@ -178,6 +187,12 @@ export async function getCachedBotConfig(
   const now = Date.now();
   const cached = botConfigCache.get(botId);
   if (cached && cached.expiresAt > now) {
+    return cached;
+  }
+  // Cache vencido: responde na hora com a versão anterior e revalida no banco em segundo plano.
+  // Assim toda instância converge para a configuração salva em até ~15s, sem travar o lead.
+  if (cached && cached.cfg) {
+    void fetchBotConfigEntry(botId, userId, fallbackSnapshot).catch(() => undefined);
     return cached;
   }
   return fetchBotConfigEntry(botId, userId, fallbackSnapshot);
