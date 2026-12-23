@@ -348,7 +348,9 @@ export function AdvancedFlowEditorPage() {
   }
 
   const visibleNavSections = simplePixMode
-    ? NAV_SECTIONS.filter((s) => s.id !== "gate")
+    ? NAV_SECTIONS.filter((s) => s.id !== "gate").map((s) =>
+        s.id === "welcome" ? { ...s, label: "Start, Copy e Botões" } : s,
+      )
     : NAV_SECTIONS;
 
   const activeSectionIdx = Math.max(
@@ -789,7 +791,7 @@ export function AdvancedFlowEditorPage() {
               <div className="border-b border-border/60 pb-4">
                 <h2 className="text-xl font-bold text-foreground flex items-center gap-2">
                   <MessageSquare className="size-5 text-primary" />{" "}
-                  {simplePixMode ? "Copy, Mídias & Botões (/start)" : "Copy Principal do Bot (Inputs Bilíngues)"}
+                  {simplePixMode ? "Start, Copy e Botões" : "Copy Principal do Bot (Inputs Bilíngues)"}
                 </h2>
                 <p className="text-xs text-muted-foreground mt-0.5">
                   {simplePixMode
